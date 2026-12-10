@@ -1,0 +1,26 @@
+:root { color-scheme: light; font: 17px/1.55 "Instrument Sans", system-ui, sans-serif; background: #f4f4ed; color: #142e26; }
+* { box-sizing: border-box; }
+body { max-width: 72rem; margin: auto; padding: 0 clamp(1.25rem, 5vw, 4rem) 4rem; }
+header, article, nav { display: flex; align-items: center; gap: 1rem; }
+header { justify-content: space-between; padding: 1.1rem 0; border-bottom: 2px solid; }
+.brand { display: grid; line-height: 1.2; }
+.brand small { font-size: .8rem; }
+header strong { font-size: 1.65rem; letter-spacing: -.06em; }
+a { color: #16533f; text-underline-offset: .22em; }
+a:hover { color: #087550; }
+.intro { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 3rem; padding: clamp(2rem, 7vw, 6rem) 0; }
+h1 { font-size: clamp(3rem, 6vw, 5.2rem); letter-spacing: -.07em; line-height: .99; margin: 0; }
+.button { display: inline-block; background: #163d30; color: white; padding: .65rem 1rem; text-decoration: none; }
+.button:hover { background: #205e47; color: white; }
+figure { min-width: 0; margin: 0; background: #133329; color: #eff7eb; padding: 1.4rem; border-top: .4rem solid #a3d389; }
+figcaption, figure a { font-size: .85rem; color: #b9e1a6; }
+pre { overflow-x: auto; font: .85rem/1.6 "IBM Plex Mono", monospace; }
+h2 { font-size: 1.35rem; }
+article { border-top: 1px solid #a4b8ad; padding: .9rem 0; }
+article h3 { min-width: 7rem; margin: 0; }
+article p { flex: 1; margin: 0; }
+nav { font-size: .88rem; }
+@media (max-width: 48rem) {
+  .intro { grid-template-columns: 1fr; gap: 2rem; }
+  article { align-items: start; flex-direction: column; gap: .4rem; }
+}

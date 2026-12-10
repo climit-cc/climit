@@ -1,0 +1,141 @@
+title: text
+layout: grid
+layouts: [Columns, Stacked, Rows, Grid]
+split: {min: 0.2, default: 0.7, max: 0.8}
+max-outputs: 6
+live: true
+mouse: true
+layover: true
+outputs: [upper, reverse, split, rainbow]
+formats:
+- {id: upper, label: Uppercase, flag: --upper, aliases: [--uppercase]}
+- {id: reverse, label: Reverse, flag: --reverse}
+- {id: split, label: Split, flag: --split}
+- {id: rainbow, label: Rainbow, flag: --rainbow}
+- {id: plain, label: Plain, flag: --plain}
+input: |
+  There once was a snail who wrote code
+  And carried it all down the road.
+  When asked for a byte,
+  It typed through the night
+  And mailed it by dawn to a toad.
+session-file: .text.yaml
+settings-file: text-settings.yaml
+command:
+  plugins-flag: --plugin
+options: [--trim]
+copy-settings: [Options, API, Plugins]
+copy-fields: {Plugins: [plugins]}
+site:
+  repository-url: https://github.com/climit-cc/climit
+  title: Text CLI
+  terminal-label: Text CLI
+  guide-title: Text CLI Guide
+  bridge: text
+  language: text
+  reserved-keys: [c, n, q, v]
+  control-keys: [g, h, l, o, p, r, s, t, x]
+  hidden-help-keys: [c, n, q, r, t, v, z]
+  help: |-
+    Browser-reserved shortcuts: use toolbar icons.
+    Use browser copy and paste commands.
+    Session saved in this browser.
+  environment:
+    HOME: /home/yaml
+    PATH: /usr/local/bin:/usr/bin:/bin
+    USER: yaml
+    TMPDIR: /tmp
+    EDITOR: vim
+panel-hints:
+  output: '[+] true  [-] false [ ] default'
+  browser: 'Pencil button: Edit options'
+  terminal: 'Ctrl-V: Edit options in Vim'
+  close: 'Esc: Close options pane'
+panels:
+  global:
+  - {field: live, label: Live run, terminal-only: true}
+  - {field: mouse, label: Mouse support, gap: true, terminal-only: true}
+  - {field: count, label: Output panes, gap: true}
+  - {field: layout, label: Layout, gap: true}
+  - {field: layover, label: Modal layover, gap: true}
+  - {field: reset, label: Full Reset, gap: true}
+  output:
+  - {heading: Options}
+  - {field: booleans, kind: toggles, group: Options}
+  - {field: prefix, kind: text, label: Prefix, args: [--prefix, '{value}'], group: Options}
+  - {heading: API, gap: true}
+  - field: method
+    label: Method
+    choices: [Default, Words, Lines]
+    flags: {Words: words, Lines: lines}
+    group: API
+  - {field: plugins, kind: controls}
+  - {field: copy, kind: button, label: Copy Settings, gap: true}
+  - {field: reset, kind: button, label: Reset Output Options, gap: true}
+plugin-controls:
+  decorate:
+  - {id: style, choices: [default, brackets, quotes], default: brackets}
+  - {id: suffix, kind: boolean, when: {style: quotes}}
+header:
+- {action: config, label: Options}
+- {action: help, label: Help}
+- {action: web, label: Web, terminal-only: true}
+- {action: share, label: Share}
+
+shortcuts:
+  config: ctrl+o
+  help: ctrl+h
+  paneedit: ctrl+v
+  run: ctrl+r
+  command: ctrl+s
+  layout: ctrl+n
+  maximize: ctrl+x
+  clear: ctrl+l
+  insert: ctrl+g
+  pane: ctrl+p
+  tab: ctrl+t
+  quit: ctrl+q
+  suspend: ctrl+z
+help: |-
+  Shortcut keys:
+    Ctrl-C - twice to quit
+    Ctrl-G - give focused output to INPUT
+    Ctrl-H - help pane
+    Ctrl-L - clear and focus INPUT pane
+    Ctrl-N - next layout configuration
+    Ctrl-O - option settings pane
+    Ctrl-P + 0   - focus INPUT pane
+    Ctrl-P + 1…{last-pane-key} - focus OUTPUT-# pane
+    Ctrl-Q - save and quit
+    Ctrl-R - run all visible outputs
+    Ctrl-S - show and copy the CLI command for the active output
+    Ctrl-T - insert a hard tab in INPUT
+    Ctrl-V - open pane in editor (default vim)
+    Ctrl-X - toggle max view for current pane
+    Ctrl-Z - suspend (fg to resume)
+
+  Readline keys in INPUT:
+    Ctrl-A - move to start of line
+    Ctrl-E - move to end of line
+    Ctrl-K - delete to end of line
+    Ctrl-U - delete to start of line
+toolbar:
+- label: Option settings
+  key: o
+  icon: options
+- label: Next layout
+  key: n
+  icon: layout
+- label: Open pane in editor
+  key: v
+  icon: edit
+- label: Maximize pane
+  key: x
+  icon: maximize
+- label: Show CLI command
+  key: s
+  icon: command
+- label: Insert tab
+  key: t
+  icon: tab
+  input-only: true

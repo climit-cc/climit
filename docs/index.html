@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLImit | Terminal and browser interfaces for Go CLIs</title>
+<meta name="description" content="Add a live input editor and output panes to a Go CLI with an embedded YAML definition.">
+<link rel="canonical" href="https://climit.cc/">
+<link rel="stylesheet" href="style.css">
+<header><div class="brand"><strong>CLImit</strong><small>CLI Made Into Tui</small></div><a href="https://github.com/climit-cc/climit">GitHub ↗</a></header>
+<main>
+<section class="intro"><div><h1>One CLI.<br>Two interfaces.</h1>
+<p>Add a terminal and browser UI to a Go command. Describe its inputs, outputs, and options in YAML, then compare live results side by side.</p>
+<a class="button" href="https://github.com/climit-cc/climit#readme">Read the guide ↗</a></div>
+<figure><figcaption>Go entry point</figcaption><pre><code>import (
+    _ "embed"
+    "github.com/climit-cc/climit"
+)
+
+//go:embed definition.yaml
+var definition []byte
+
+func interactive() error {
+    return climit.Run(definition)
+}</code></pre><a href="https://github.com/climit-cc/climit/tree/main/examples/text">Explore the complete text CLI example ↗</a></figure></section>
+<h2>Built with CLImit</h2>
+<article><h3>go-yaml</h3><p>Compare YAML, JSON, tokens, events, and nodes.</p><nav><a href="https://yaml.github.io/go-yaml/">Open CLI</a><a href="https://github.com/yaml/go-yaml">Source</a></nav></article>
+<article><h3>YAMLScript</h3><p>Follow a program from parse events to compiled Clojure.</p><nav><a href="https://yamlscript.org/ys/">Preview (deployment pending)</a><a href="https://github.com/yaml/yamlscript">Source</a></nav></article>
+<article><h3>YAMLStar</h3><p>Inspect YAML representations and compare parser plugins.</p><nav><a href="https://yamlstar.org/yaml/">Open CLI</a><a href="https://github.com/yaml/yamlstar">Source</a></nav></article>
+</main>
+</html>

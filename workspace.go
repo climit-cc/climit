@@ -1,0 +1,332 @@
+// Copyright 2026 The CLImit Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package climit
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// HeaderAction identifies an action also available to keyboard navigation.
+type HeaderAction struct {
+	Action       string
+	Label        string
+	TerminalOnly bool `yaml:"terminal-only"`
+}
+
+type Focus struct {
+	Kind string
+	Slot int
+}
+
+func (d Definition) HeaderActions(browser bool) []HeaderAction {
+	actions := make([]HeaderAction, 0, len(d.Header))
+	for _, action := range d.Header {
+		if browser && action.TerminalOnly {
+			continue
+		}
+		actions = append(actions, action)
+	}
+	return actions
+}
+
+// header places each button once for both drawing and mouse hit testing.
+func (d Definition) header(browser bool, visit func(x int, label, action string)) int {
+	x := ansi.StringWidth(d.Title) + 2
+	for _, item := range d.HeaderActions(browser) {
+		label := "[" + item.Label + "]"
+		visit(x, label, item.Action)
+		x += ansi.StringWidth(label) + 2
+	}
+	return x
+}
+
+func (d Definition) HeaderHit(browser bool, column int) string {
+	if column >= 0 && column < ansi.StringWidth(d.Title) {
+		return "title"
+	}
+	hit := ""
+	d.header(browser, func(x int, label, action string) {
+		if column >= x && column < x+ansi.StringWidth(label) {
+			hit = action
+		}
+	})
+	return hit
+}
+
+func (d *Definition) hasOutputOptions() bool {
+	return len(d.Panels["output"]) > 0
+}
+
+const paneControls = "<>+X"
+
+func (d Definition) paneControlEnabled(key byte, count int) bool {
+	if key == '+' {
+		return count < d.MaxOutputs
+	}
+	return count > 1
+}
+
+// controlStart is relative to the first cell inside the left border.
+func controlStart(width int) int {
+	return width - 3 - (2*len(paneControls) - 1)
+}
+
+// FocusOrder lists keyboard targets in visual order. A modal sidebar captures focus.
+func (d Definition) FocusOrder(count, active int, browser, phone, sidebar, modal bool) []Focus {
+	var targets []Focus
+	if sidebar {
+		targets = append(targets, Focus{Kind: "side"})
+	}
+	if !sidebar || !modal {
+		targets = append(targets, Focus{Kind: "input"})
+		for i := range count {
+			if phone && i != active {
+				continue
+			}
+			targets = append(targets, Focus{"output", i}, Focus{"format", i})
+			if d.hasOutputOptions() {
+				targets = append(targets, Focus{"pane-config", i})
+			}
+			for j := 0; !phone && j < len(paneControls); j++ {
+				k := paneControls[j]
+				if d.paneControlEnabled(k, count) {
+					targets = append(targets, Focus{string(k), i})
+				}
+			}
+		}
+	}
+	for _, action := range d.HeaderActions(browser) {
+		targets = append(targets, Focus{Kind: action.Action})
+	}
+	if !browser {
+		targets = append(targets, Focus{Kind: "quit"})
+	}
+	return targets
+}
+
+type PaneView struct {
+	Rect          Rect
+	Body          string
+	Format        string
+	Offset, Lines int
+}
+
+type SidebarView struct {
+	Rect     Rect
+	Kind     string
+	Rows     []string
+	Selected int
+	Scroll   *int
+	Manual   bool
+}
+
+type MenuView struct {
+	Rect     Rect
+	Choices  []string
+	Selected int
+}
+
+func (m MenuView) Hit(x, y int) (int, bool) {
+	r := m.Rect
+	if x < r.X || x >= r.X+r.W || y <= r.Y || y >= r.Y+r.H-1 {
+		return 0, false
+	}
+	i := max(0, m.Selected-r.H+3) + y - r.Y - 1
+	return i, i < len(m.Choices)
+}
+
+func (m MenuView) draw(c *Canvas) {
+	r := m.Rect
+	rows := []string{"Select:"}
+	for i := max(0, m.Selected-r.H+3); i < len(m.Choices) && len(rows) < r.H-1; i++ {
+		prefix := "  "
+		if i == m.Selected {
+			prefix = "› "
+		}
+		rows = append(rows, prefix+m.Choices[i])
+	}
+	rows = append(rows, "Enter: select  Esc: cancel")
+	for i, line := range rows {
+		c.Put(r.X, r.Y+i, MenuLine(line, r.W))
+	}
+}
+
+type Overlay struct {
+	Rect Rect
+	Body string
+}
+type WorkspaceView struct {
+	Definition                       *Definition
+	Width, Height, Active            int
+	Focus                            Focus
+	Phone, Browser, Maximized, Mouse bool
+	Input                            PaneView
+	Outputs                          []PaneView
+	Side                             SidebarView
+	Menu                             *MenuView
+	Overlay                          *Overlay
+	Status, Hint                     string
+	Notice                           Notice
+	PriorityStatus                   bool
+}
+
+func (w WorkspaceView) Render() string {
+	c := NewCanvas(w.Width, w.Height)
+	c.Put(0, 0, Title(w.Definition.Title))
+	noticeX := w.Definition.header(w.Browser, func(x int, label, action string) {
+		c.Put(x, 0, Button(label, w.Focus.Kind == action))
+	})
+	headerWidth := w.Width
+	if !w.Browser && headerWidth > 0 {
+		headerWidth--
+		c.Put(headerWidth, 0, Button("X", w.Focus.Kind == "quit"))
+	}
+	headerNotice := w.Notice.Text != "" && noticeX+ansi.StringWidth(w.Notice.Text) <= headerWidth
+	if headerNotice {
+		c.Put(noticeX, 0, w.Notice.View())
+	}
+	pane := func(p PaneView, title string, focused bool) {
+		c.Frame(p.Rect, title, Scrollbar(p.Body, p.Rect.W-2, p.Rect.H-3, p.Offset, p.Lines), focused, w.Maximized)
+	}
+	pane(w.Input, "INPUT  "+Button("[Clear]", false), w.Focus.Kind == "input")
+	for i, p := range w.Outputs {
+		name := fmt.Sprintf("OUTPUT-%d", i+1)
+		if w.Phone {
+			name = Button("["+name+" ▾]", w.Focus == (Focus{"output", i}))
+		}
+		title := name + " " + Button("["+p.Format+" ▾]", w.Focus == (Focus{"format", i}))
+		if w.Definition.hasOutputOptions() {
+			title += " " + Button("[Options]", w.Focus == (Focus{"pane-config", i}))
+		}
+		if start := controlStart(p.Rect.W); !w.Phone && start >= 0 {
+			title = ansi.Truncate(title, max(0, start-1), "")
+			title += strings.Repeat(" ", start-ansi.StringWidth(title))
+			for j := range len(paneControls) {
+				k := paneControls[j]
+				if j > 0 {
+					title += " "
+				}
+				if w.Definition.paneControlEnabled(k, len(w.Outputs)) {
+					title += Button(string(k), w.Focus == (Focus{string(k), i}))
+				} else {
+					title += Muted(string(k))
+				}
+			}
+		}
+		pane(p, title, w.Active == i && w.Focus.Kind != "input" && w.Focus.Kind != "side")
+	}
+	if s := w.Side; s.Rect.W > 0 && s.Scroll != nil {
+		rows := s.Rows
+		h := max(1, s.Rect.H-3)
+		scroll := *s.Scroll
+		title := "OPTIONS"
+		switch s.Kind {
+		case "help":
+			title = "HELP"
+			rows = strings.Split(Wrap(strings.Join(rows, "\n"), max(1, s.Rect.W-3)), "\n")
+		case "output":
+			title = fmt.Sprintf("OPTIONS OUTPUT-%d", w.Active+1)
+		}
+		if s.Kind != "help" && !s.Manual {
+			scroll = max(s.Selected-h+1, min(s.Selected, scroll))
+		}
+		scroll = max(0, min(scroll, len(rows)-h))
+		*s.Scroll = scroll
+		title = ansi.Truncate(title, max(0, s.Rect.W-10), "")
+		title += strings.Repeat(" ", max(0, s.Rect.W-9-ansi.StringWidth(title))) + Button("[Close]", false)
+		pane(PaneView{Rect: s.Rect, Body: strings.Join(rows[scroll:min(len(rows), scroll+h)], "\n"), Offset: scroll, Lines: len(rows)}, title, w.Focus.Kind == "side")
+	}
+	status := StatusText(w.Status)
+	if w.Notice.Text != "" && !headerNotice && !w.PriorityStatus {
+		status = w.Notice.View()
+	}
+	c.Put(0, w.Height-2, status)
+	if !w.Phone {
+		c.Put(0, w.Height-1, Muted(w.Hint))
+	}
+	if w.Menu != nil {
+		w.Menu.draw(c)
+	}
+	if w.Overlay != nil {
+		for i, line := range strings.Split(w.Overlay.Body, "\n") {
+			c.Put(w.Overlay.Rect.X, w.Overlay.Rect.Y+i, line)
+		}
+	}
+	return c.String()
+}
+
+func Title(text string) string {
+	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("45")).Render(text)
+}
+
+func StatusText(text string) string {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Render(text)
+}
+
+func Muted(text string) string {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(text)
+}
+
+func MenuLine(text string, width int) string {
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).Background(lipgloss.Color("235")).Render(ansi.Truncate(text, width, ""))
+}
+func Wrap(text string, width int) string              { return ansi.Wrap(text, width, "") }
+func DisplayWidth(text string) int                    { return ansi.StringWidth(text) }
+func PlainText(text string) string                    { return ansi.Strip(text) }
+func DisplayHeight(text string) int                   { return lipgloss.Height(text) }
+func Clip(text string, width int, tail string) string { return ansi.Truncate(text, width, tail) }
+func WrapOutput(text string, width int) string        { return ansi.Hardwrap(text, width, true) }
+
+func Dialog(width, height int, title, text string) string {
+	box := lipgloss.NewStyle().Width(min(max(width-8, 10), 90)).Border(lipgloss.RoundedBorder()).Padding(1, 2).Render(Title(title) + "\n\n" + text + "\n\n" + Button("[Close]", false))
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func ControlLabel(label string, active, focused bool) string {
+	style := lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
+	if active {
+		style = style.Bold(true).Foreground(lipgloss.Color("114"))
+	}
+	if focused {
+		style = style.Bold(true).Foreground(lipgloss.Color("230")).Background(lipgloss.Color("24"))
+	}
+	return style.Render(label)
+}
+
+func BorderedPanel(r Rect, focused bool, title, body string) string {
+	color := "240"
+	if focused {
+		color = "45"
+	}
+	return lipgloss.NewStyle().Width(r.W).Height(r.H).MaxWidth(r.W).MaxHeight(r.H).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(color)).Render(title + "\n" + body)
+}
+func Rows(panes ...string) string    { return lipgloss.JoinVertical(lipgloss.Left, panes...) }
+func Columns(panes ...string) string { return lipgloss.JoinHorizontal(lipgloss.Top, panes...) }
+func OverlayMenu(background string, rows []string, r Rect) string {
+	lines := strings.Split(background, "\n")
+	for len(lines) < r.Y+len(rows) {
+		lines = append(lines, "")
+	}
+	for i, text := range rows {
+		y := r.Y + i
+		if y < 0 {
+			continue
+		}
+		before := ansi.Truncate(lines[y], r.X, "")
+		lines[y] = before + strings.Repeat(" ", max(0, r.X-ansi.StringWidth(before))) + MenuLine(text, r.W) + ansi.TruncateLeft(lines[y], r.X+r.W, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func Warning(text string) string {
+	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214")).Render(text)
+}
+
+func Inset(text string) string { return lipgloss.NewStyle().Padding(1, 2).Render(text) }
+
+func Paragraph(text string, width int) string { return lipgloss.NewStyle().Width(width).Render(text) }
