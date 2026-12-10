@@ -4,6 +4,7 @@
 package climit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -11,7 +12,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/climit-cc/climit/internal/ys"
 	"github.com/climit-cc/climit/textarea"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 type InputRevision int
@@ -27,28 +30,23 @@ func (w *Workspace) RunAll() Command {
 	return w.RunAllWithNotice("")
 }
 
+var runAllOutputs = ys.Function("climit.lifecycle", "run-all")
+var startLiveOutputs = ys.Function("climit.lifecycle", "start-live")
+var saveSession = ys.Function("climit.lifecycle", "save-session")
+
+func (w *Workspace) reportError(err error) { w.Status = err.Error() }
+
 func (w *Workspace) RunAllWithNotice(notice string) Command {
 	w.Revision++
-	if err := w.saveSettings(); err != nil {
-		w.Status = err.Error()
-		return nil
-	}
-	var cmds []Command
-	for i := 0; i < w.Settings.Count; i++ {
-		cmds = append(cmds, w.RunPane(i))
-	}
-	if notice != "" {
-		cmds = append(cmds, w.Notice.Show(notice))
-	}
-	return Batch(cmds...)
+	cmd, _ := runAllOutputs(w.saveSettings, w.reportError,
+		func() int { return w.Settings.Count }, w.RunPane, notice, w.Notice.Show, Batch).(Command)
+	return cmd
 }
 
 func (w *Workspace) StartLive() Command {
 	w.Input.GotoTop()
-	if w.Invalid != "" || !w.Settings.Live {
-		return textarea.Blink
-	}
-	return Batch(textarea.Blink, w.RunAll())
+	return startLiveOutputs(w.Settings.Live, w.Invalid, Command(textarea.Blink),
+		w.RunAll, Batch).(Command)
 }
 
 func (w *Workspace) StopPanes() {
@@ -64,83 +62,65 @@ func (w *Workspace) changed() Command {
 	return w.InputChanged()
 }
 
+var inputChanged = ys.Function("climit.lifecycle", "input-changed")
+var discardEdit = ys.Function("climit.lifecycle", "discard-edit")
+
 func (w *Workspace) InputChanged() Command {
-	w.StopPanes()
-	w.Revision++
-	w.Status = "Edited; output stale"
-	for i := 0; i < w.Settings.Count; i++ {
-		w.Panes[i].Status = "Stale"
-	}
-	revision := w.Revision
-	return After(300*time.Millisecond, func(time.Time) any { return InputRevision(revision) })
+	return inputChanged(w.Settings.Count, w.StopPanes, func(status string) int {
+		w.Revision++
+		w.Status = status
+		return w.Revision
+	}, func(slot int, status string) { w.Panes[slot].Status = status },
+		func(ms, revision int) Command {
+			return After(time.Duration(ms)*time.Millisecond, func(time.Time) any {
+				return InputRevision(revision)
+			})
+		}).(Command)
 }
 
+func (w *Workspace) invalidate(err error) { w.Invalid = err.Error() }
+
 func (w *Workspace) DiscardEdit() Command {
-	w.Invalid = ""
-	if err := w.saveSettings(); err != nil {
-		w.Invalid = err.Error()
-		return nil
-	}
-	w.Invalid = ""
-	w.Discard = false
-	return w.RunAll()
+	cmd, _ := discardEdit(func() { w.Invalid = "" }, w.invalidate, w.saveSettings,
+		func() { w.Discard = false }, w.RunAll).(Command)
+	return cmd
 }
 
 func (w *Workspace) SaveSession() error {
-	if w.Bindings.EncodeSession == nil || w.Editing || w.Invalid != "" {
-		return nil
+	var encode any
+	if w.Bindings.EncodeSession != nil {
+		encode = w.Bindings.EncodeSession
 	}
-	data, err := w.Bindings.EncodeSession()
-	if err != nil {
-		return err
-	}
+	store := func(data []byte) error { return SaveFile(w.SessionPath, data) }
 	if w.Host != nil {
-		if err := w.Host.Save(data); err != nil {
-			w.Status = err.Error()
-		}
-		return nil
+		store = w.Host.Save
 	}
-	return SaveFile(w.SessionPath, data)
+	err, _ := saveSession(w.Editing, w.Invalid, encode, store, w.Host != nil, w.reportError).(error)
+	return err
 }
 
 // ReadInitialSession loads the selected session. A missing default file is
 // normal on first use. Invalid local sessions stay available for repair.
 func (w *Workspace) ReadInitialSession(path string, useTemplate bool, decode func([]byte) error) error {
-	w.SessionPath = w.Definition.SessionFile
-	explicit := path != ""
-	if explicit {
-		w.SessionPath = path
-	}
-	source := w.SessionPath
-	if !explicit && useTemplate {
-		if _, err := os.Stat(source); os.IsNotExist(err) {
-			if home, err := os.UserHomeDir(); err == nil {
-				candidate := filepath.Join(home, w.Definition.SessionTemplate)
-				if _, err := os.Stat(candidate); err == nil || !os.IsNotExist(err) {
-					source = candidate
-				}
-			}
-		}
-	}
+	w.SessionPath = cmp.Or(path, w.Definition.SessionFile)
 	read := os.ReadFile
 	if w.Host != nil {
 		read = func(string) ([]byte, error) { return w.Host.Load() }
 	}
-	data, err := read(source)
-	if err != nil {
-		if !explicit && source == w.SessionPath && os.IsNotExist(err) {
+	files := lang.NewVector(func(path string) bool {
+		_, err := os.Stat(path)
+		return os.IsNotExist(err)
+	}, func() any {
+		home, err := os.UserHomeDir()
+		if err != nil {
 			return nil
 		}
-		w.Invalid = err.Error()
-		return err
-	}
-	if err := decode(data); err != nil {
-		w.Invalid = err.Error()
-		if source != w.SessionPath {
-			return fmt.Errorf("%s: %w", source, err)
-		}
-	}
-	return nil
+		return filepath.Join(home, w.Definition.SessionTemplate)
+	}, os.IsNotExist, func(source string, err error) error {
+		return fmt.Errorf("%s: %w", source, err)
+	})
+	err, _ := loadSession(path, w.SessionPath, useTemplate, files, read, decode, w.invalidate).(error)
+	return err
 }
 
 // paneRun retains the input and options that produced this output. Resizing a
@@ -179,54 +159,41 @@ func (w *Workspace) RunPane(slot int) Command {
 	return (paneRun{slot: slot, input: input, args: args, runner: runner}).atWidth(p, flag, p.contentWidth())
 }
 
+var showCommand = ys.Function("climit.commands", "show-command")
+
 func (w *Workspace) ShowCLICommand() Command {
-	if err := w.saveSettings(); err != nil {
-		w.Status = err.Error()
-		return nil
-	}
-	binary, cwd := w.Definition.Title, "."
-	if w.Host == nil {
-		var err error
-		if binary, err = os.Executable(); err != nil {
-			w.Status = err.Error()
-			return nil
+	preview := func(binary, cwd string, args []string, slot int) (string, error) {
+		if flag := w.Definition.Command.WidthFlag; flag != "" {
+			args = append([]string{flag, strconv.Itoa(w.Panes[slot].contentWidth())}, args...)
 		}
-		if cwd, err = os.Getwd(); err != nil {
-			w.Status = err.Error()
-			return nil
-		}
+		return w.Definition.PreviewCommand(binary, cwd, args, w.Input.Value())
 	}
-	args, err := w.Bindings.PaneArgs(w.Active)
-	if err != nil {
-		w.Status = err.Error()
-		return nil
+	present := func(title, command string) Command {
+		w.ModalTitle, w.Modal = title, command
+		return w.CopyText(CopyCommand, command, w.ClipboardWriter())
 	}
-	if flag := w.Definition.Command.WidthFlag; flag != "" {
-		args = append([]string{flag, strconv.Itoa(w.Panes[w.Active].contentWidth())}, args...)
-	}
-	command, err := w.Definition.PreviewCommand(binary, cwd, args, w.Input.Value())
-	if err != nil {
-		w.Status = err.Error()
-		return nil
-	}
-	w.Modal = command
-	w.ModalTitle = fmt.Sprintf("Run OUTPUT-%d as CLI. Copying command...", w.Active+1)
-	return w.CopyText(CopyCommand, command, w.ClipboardWriter())
+	cmd, _ := showCommand(w.Definition.Title, w.Host != nil, w.saveSettings, w.reportError,
+		lang.NewVector(os.Executable, os.Getwd),
+		lang.NewVector(func() int { return w.Active }, w.Bindings.PaneArgs, preview), present).(Command)
+	return cmd
 }
+
+var loadSession = ys.Function("climit.lifecycle", "load-session")
+var resumeOutputs = ys.Function("climit.lifecycle", "resume")
 
 // ResumeSession restores cached output and schedules runs made necessary by
 // edits to the input, output settings or live mode.
 func (w *Workspace) ResumeSession(before WorkspaceSettings, inputChanged bool, changed func(int) bool) Command {
 	var cmds []Command
-	for i := range w.Settings.Count {
-		w.Panes[i].SetContent(w.Bindings.OutputText(i))
-		if w.ResumeRuns[i] || (w.Settings.Live && (inputChanged || !before.Live)) || i >= before.Count || changed(i) {
-			cmds = append(cmds, w.RunPane(i))
-			w.ResumeRuns[i] = false
-		}
-	}
-	for i := w.Settings.Count; i < len(w.Panes); i++ {
-		w.Panes[i].Stop()
-	}
+	resumeOutputs(w.Settings.Count, len(w.Panes), before.Count, w.Settings.Live, before.Live,
+		inputChanged, lang.NewFnFunc1(func(i any) any { return w.ResumeRuns[ys.Int(i)] }), lang.NewVector(
+			ys.IndexAction(func(i int) { w.Panes[i].SetContent(w.Bindings.OutputText(i)) }),
+			lang.NewFnFunc1(func(i any) any { return changed(ys.Int(i)) }),
+			ys.IndexAction(func(i int) {
+				cmds = append(cmds, w.RunPane(i))
+				w.ResumeRuns[i] = false
+			}),
+			ys.IndexAction(func(i int) { w.Panes[i].Stop() }),
+		))
 	return Batch(cmds...)
 }

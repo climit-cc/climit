@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/climit-cc/climit/internal/ys"
 )
 
 // PanelItem is a heading or an application-provided field (possibly a sequence
@@ -133,24 +135,14 @@ func (p PanelItem) Arguments(value any) ([]string, error) {
 // InheritedChoices puts the effective default first while preserving explicit
 // selection of that same value.
 func InheritedChoices(choices []string, inherited string) []string {
-	result := []string{DefaultChoice(inherited)}
-	if inherited != "default" && slices.Contains(choices, inherited) {
-		result = append(result, inherited)
-	}
-	for _, choice := range choices {
-		if choice != "default" && choice != inherited {
-			result = append(result, choice)
-		}
-	}
-	return result
+	return ys.StringList(inheritedChoices(ys.Strings(choices), inherited))
 }
 
-func DefaultChoice(value string) string {
-	if value == "" {
-		return "default"
-	}
-	return "default (" + value + ")"
-}
+var inheritedChoices = ys.Function("climit.settings", "inherited-choices")
+var defaultChoice = ys.Function("climit.settings", "default-choice")
+var nextToggle = ys.Function("climit.settings", "next-toggle")
+
+func DefaultChoice(value string) string { return defaultChoice(value).(string) }
 
 // BindPanels connects application field values and actions to workspace
 // navigation, menu placement and pointer hit testing.
@@ -242,6 +234,8 @@ func (d Definition) OutputPanel(browser bool, selected int, values map[string][]
 	return d.outputPanel(browser, selected, values, false)
 }
 
+var outputLabel = ys.Function("climit.panels", "output-label")
+
 func (d Definition) outputPanel(browser bool, selected int, values map[string][]PanelValue, number bool) Panel {
 	next := 0
 	return d.Panel("output", browser, selected, false, func(item PanelItem) []PanelControl {
@@ -255,30 +249,11 @@ func (d Definition) outputPanel(browser bool, selected int, values map[string][]
 			if v.Name != "" {
 				label = v.Name
 			}
-			text, _ := v.Value.(string)
-			switch item.Kind {
-			case "toggles":
-				mark := "[ ]"
-				if value, ok := v.Value.(bool); ok {
-					mark = "[-]"
-					if value {
-						mark = "[+]"
-					}
-				}
-				label = mark + " " + label
-			case "text":
-				label += ": "
-				if text != "" {
-					summary := strings.Join(strings.Fields(PlainText(text)), " ")
-					label += Clip(summary, 25, "…") + " "
-				}
-				label += "[Edit]"
-			case "button":
-				label = "[" + label + "]"
-			case "controls":
-			default:
-				label = Selector(label, text)
+			var summary string
+			if text, ok := v.Value.(string); ok && item.Kind == "text" {
+				summary = Clip(strings.Join(strings.Fields(PlainText(text)), " "), 25, "…")
 			}
+			label = outputLabel(item.Kind, label, v.Value, summary).(string)
 			controls = append(controls, PanelControl{ID: v.ID, Label: label, Plain: item.Kind == "toggles"})
 		}
 		return controls
@@ -287,13 +262,7 @@ func (d Definition) outputPanel(browser bool, selected int, values map[string][]
 
 // NextToggle cycles an inherited boolean through its explicit values.
 func NextToggle(value any) any {
-	if enabled, ok := value.(bool); ok {
-		if enabled {
-			return false
-		}
-		return nil
-	}
-	return true
+	return nextToggle(value)
 }
 
 // ToggleArguments maps an explicit setting to its ordered CLI arguments.

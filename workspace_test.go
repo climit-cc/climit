@@ -365,3 +365,13 @@ func TestOutputWidthLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestSharePreviewClampsScroll(t *testing.T) {
+	w := Workspace{Width: 25, Height: 6, Scroll: 99}
+	link := "https://example.org/#session=v1.012345678901234567890123456789"
+	rows := strings.Split(Wrap(link, 21), "\n")
+	want := "Share\n\n" + strings.Join(rows[len(rows)-2:], "\n") + "\nUp/Down: scroll  Esc: close"
+	if got := w.Preview("Share", link, "", false); got != want || w.Scroll != len(rows)-2 {
+		t.Fatalf("scroll %d, preview %q, want %q", w.Scroll, got, want)
+	}
+}

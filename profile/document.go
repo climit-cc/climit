@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	tui "github.com/climit-cc/climit"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,6 +32,9 @@ func load(data []byte, v any) error {
 	}
 	return nil
 }
+
+var outputHeader = ys.Function("climit.session", "output-header")
+var legacyLayout = ys.Function("climit.session", "layout-name")
 
 func (p *Profile) decode(data []byte) (Document, error) {
 	var header map[string]yaml.Node
@@ -58,28 +63,25 @@ func (p *Profile) decode(data []byte) (Document, error) {
 	if s.Metadata[p.Title] == nil {
 		s.Metadata[p.Title] = "unknown"
 	}
-	if s.Count == 0 {
-		s.Count = len(s.Outputs)
+	var slots []any
+	for slot := range s.Outputs {
+		slots = append(slots, slot)
 	}
-	if s.Count < 1 || s.Count > p.MaxOutputs {
-		return s, fmt.Errorf("output-count must be 1-%d", p.MaxOutputs)
+	validLayout := lang.NewFnFunc1(func(name any) any {
+		return slices.ContainsFunc(p.Layouts, func(l string) bool {
+			return strings.EqualFold(l, name.(string))
+		})
+	})
+	quote := lang.NewFnFunc1(func(name any) any { return strconv.Quote(name.(string)) })
+	headerSettings := outputHeader(lang.NewVector(slots...), s.Count, p.MaxOutputs,
+		s.Layout, validLayout, quote, s.Split == 0 || p.Split.Contains(s.Split))
+	s.Count = ys.Int(ys.Item(headerSettings, 0))
+	s.Layout = ys.Item(headerSettings, 1).(string)
+	for removed := lang.Seq(ys.Item(headerSettings, 2)); removed != nil; removed = removed.Next() {
+		delete(s.Outputs, ys.Int(removed.First()))
 	}
-	for i := range s.Outputs {
-		if i > s.Count && i <= p.MaxOutputs {
-			delete(s.Outputs, i)
-		}
-	}
-	if s.Layout == "focus" {
-		s.Layout = "grid"
-	}
-	if !slices.ContainsFunc(p.Layouts, func(l string) bool { return strings.EqualFold(l, s.Layout) }) {
-		return s, fmt.Errorf("invalid layout %q", s.Layout)
-	}
-	if s.Split != 0 && !p.Split.Contains(s.Split) {
-		return s, errors.New("invalid split")
-	}
-	if len(s.Outputs) != s.Count {
-		return s, fmt.Errorf("outputs must contain keys 1 through %d", s.Count)
+	if message := ys.Item(headerSettings, 3); message != nil {
+		return s, errors.New(message.(string))
 	}
 	for j := 0; j < len(outputs.Content); j += 2 {
 		i, err := strconv.Atoi(outputs.Content[j].Value)
@@ -221,24 +223,11 @@ func (p *Profile) legacy(data []byte) (Document, error) {
 	if err := load(data, &v); err != nil {
 		return s, err
 	}
-	if v.Version < 0 || v.Version > 2 {
-		return s, fmt.Errorf("unsupported session version %d", v.Version)
+	layout := legacyLayout(ys.Strings(p.Layouts), v.Version, v.Layout)
+	if message := ys.Item(layout, 1); message != nil {
+		return s, errors.New(message.(string))
 	}
-	switch l := v.Layout.(type) {
-	case nil:
-	case int:
-		if l == 4 && len(p.Layouts) == 4 {
-			l = 3
-		}
-		if l < 0 || l >= len(p.Layouts) {
-			return s, errors.New("invalid layout")
-		}
-		s.Layout = strings.ToLower(p.Layouts[l])
-	case string:
-		s.Layout = l
-	default:
-		return s, errors.New("invalid layout")
-	}
+	s.Layout = ys.Item(layout, 0).(string)
 	o, err := p.parse(v.Args)
 	if err != nil {
 		return s, err

@@ -1,0 +1,215 @@
+!ys-0
+
+defn operand(flags args index):
+  case (count(args) - index):
+    0: :[flags '' '']
+    1: :[flags args.$index '']
+    else: :[nil '' 'expected at most one input file']
+
+defn split-args(args startup value-flags width-flag):
+  loop i 0, flags []:
+    if i >= count(args):
+      then: :[flags '' '']
+      else:
+        arg =: args.$i
+        key =: clojure::string/replace(arg /^-+/ '')
+        name =: first(clojure::string/split(key /=/))
+        takes-value =: (arg == width-flag) || contains?(value-flags name)
+        cond:
+          arg == '--': operand(flags args inc(i))
+          (arg == '-') || not(clojure::string/starts-with?(arg '-')):
+            operand: flags args i
+          contains?(startup name):
+            =>: :[nil '' 'session args cannot include TUI startup flags']
+          takes-value && not(clojure::string/includes?(key '=')):
+            if inc(i) >= count(args):
+              then: :[nil '' "$arg requires a value"]
+              else:
+                next-i =: inc(i)
+                recur: (i + 2), conj(flags arg args.$next-i)
+          else:
+            recur: inc(i), conj(flags arg)
+
+defn format-args(args flags default):
+  if (default == '') || some(flags args):
+    then: args
+    else: into([default] args)
+
+defn preview-args(args flags last):
+  if last && seq(args) && contains?(flags first(args)):
+    then: conj(vec(rest(args)) first(args))
+    else: args
+
+defn shell-quote(text):
+  if re-matches(/[A-Za-z0-9_@%+=:,.\/-]+/ text):
+    then: text
+    else: str("'" clojure::string/replace(text "'" "'\"'\"'") "'")
+
+defn command-preview(path args filename input):
+  binary =: if(clojure::string/starts-with?(path '../') path str('./' path))
+  parts =: map(shell-quote cons(binary args))
+  if nil?(input):
+    then: clojure::string/join(' ' concat(parts [shell-quote(filename)]))
+    else:
+      input =: clojure::string/replace-first(input /\n\z/ '')
+      escapes =: :[["\\" "\\\\"] ["'" "\\'"] ["\n" "\\n"]
+                  ["\r" "\\r"] ["\t" "\\t"]]
+      escaped =:
+        reduce _ input escapes:
+          fn(text pair):
+            clojure::string/replace: text first(pair) second(pair)
+      start =: "<<<$'"
+      str: start escaped "' " clojure::string/join(' ' parts)
+
+# Values arrive with their Go type and display text. Custom host validation
+# runs after these definition rules succeed.
+def invalid: 'invalid '
+def separator: ': '
+
+defn invalid-field(key rule values):
+  type text =: values.$key
+  kind choices custom =: rule
+  when type:
+    case kind:
+      'switch':
+        when type != 'bool':
+          str: key ' requires a boolean'
+      'integer':
+        when (type != 'int') || not(custom || some(\(_ == text) choices)):
+          str invalid: key separator text
+      'text':
+        when type != 'string':
+          str: key ' requires text'
+      else:
+        when (type != 'string') || not(some(\(_ == text) choices)):
+          str invalid: key ' choice ' text
+
+defn validate-fields(options fields values quoted):
+  boolean =: :['switch' [] false]
+  rules =:
+    for option options:
+      =>: :[option boolean]
+  rules =:
+    reduce _ vec(rules) fields:
+      fn(rules field):
+        key kind choices custom flags args =: field
+        switches =:
+          for flag vals(flags):
+            =>: :[flag boolean]
+        rules =: into(rules switches)
+        if seq(args):
+          then: conj(rules [key [kind choices custom]])
+          else: rules
+  known =: set(map(first rules))
+  or:
+    some: \(invalid-field(first(_) second(_) values)) rules
+    some _ keys(values):
+      fn(key):
+        when not(contains?(known key)):
+          message =: 'unknown option '
+          str: message quoted(key)
+
+defn field-arguments(fields values format):
+  mapcat _ fields:
+    fn(field):
+      key kind choices custom flags args formats =: field
+      when empty?(formats) || some(\(_ == format) formats):
+        switches =:
+          keep _ choices:
+            fn(choice):
+              flag =: flags.$choice
+              when seq(flag) && (values.$flag == ['bool' 'true']):
+                prefix =: '--'
+                str: prefix flag
+        type text =: values.$key
+        omit =:
+          or:
+            not: type
+            text ==: ''
+            (type == 'bool') &&: (text == 'false')
+            (type == 'string') &&: (text == first(choices))
+        if omit:
+          then: switches
+          else:
+            parts =: map(\(clojure::string/replace(_ '{value}' text)) args)
+            concat: switches parts
+
+# Match a configured field before interpreting the item as a boolean option.
+defn option-edit(item key value assigned flag fields):
+  some _ fields:
+    fn(field):
+      name kind choices custom flags args formats aliases resets =: field
+      when (count(args) == 2) && (args.0 == flag):
+        preset =: (kind == 'preset') && not(assigned)
+        if preset && some(\(_ == key) rest(choices)):
+          then: :[name 'preset' key resets]
+          else:
+            before after =: clojure::string/split(args.1 /\{value\}/ 2)
+            raw =: if(some(\(_ == key) aliases) str(name '=' value) item)
+            matches =:
+              and:
+                seq: before
+                some?: after
+                clojure::string/starts-with?: raw before
+                clojure::string/ends-with?: raw after
+            when matches:
+              text =: subs(raw count(before))
+              end =: count(text) - count(after)
+              trim =: clojure::string/ends-with?(text after)
+              text =: if(trim subs(text 0 end) text)
+              =>: :[name kind text []]
+
+defn read-option(item key value assigned flag fields options aliases effects):
+  write erase =: effects
+  edit =: option-edit(item key value assigned flag fields)
+  if edit:
+    then:
+      name kind text resets =: edit
+      error =: write(name kind text)
+      each field resets:
+        erase: field
+      =>: error
+    else:
+      negated =: clojure::string/starts-with?(key 'no-')
+      key =: if(negated subs(key 3) key)
+      text =: if(assigned value str(not(negated)))
+      # An empty alias must still validate an explicit boolean.
+      error =: write(nil 'bool' text)
+      or:
+        =>: error
+        some _ (aliases.$key || [key]):
+          fn(name):
+            if some(\(_ == name) options):
+              write: name 'bool' text
+              =>: 'unknown'
+
+# Each host lookup returns a Go value/error pair. Stop at the first error.
+defn with-result(result report accept):
+  value error =: result
+  if error:
+    report: error
+    accept: value
+
+defn show-command(title browser save report paths output present):
+  executable directory =: paths
+  active args-for preview =: output
+  render =:
+    fn(binary cwd):
+      slot =: active()
+      with-result args-for(slot) report:
+        fn(args):
+          with-result preview(binary cwd args slot) report:
+            fn(command):
+              label =: str('Run OUTPUT-' inc(slot))
+              label =: str(label ' as CLI. Copying command...')
+              present: label command
+  error =: save()
+  cond:
+    error: report(error)
+    browser: render(title '.')
+    else:
+      with-result executable() report:
+        fn(binary):
+          with-result directory() report:
+            fn(cwd):
+              render: binary cwd

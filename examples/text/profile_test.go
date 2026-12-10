@@ -5,6 +5,7 @@ package text_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -313,5 +314,91 @@ func TestOutputHeaderControls(t *testing.T) {
 	action(0, "X", "D", 0)
 	if strings.Contains(w.Screen().Content, "< >") {
 		t.Fatal("unexpected move controls")
+	}
+}
+
+func TestMultiOutputEditRollsBackOnFailure(t *testing.T) {
+	w := fixture(t)
+	w.Settings.Count = 2
+	before, err := w.Bindings.EncodeSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("injected failure")
+	apply := func(o profile.Output) (profile.Output, error) {
+		o.Format = "reverse"
+		return o, nil
+	}
+	calls := 0
+	cmd, err := w.UpdateOutputs([]int{0, 1}, func(o profile.Output) (profile.Output, error) {
+		calls++
+		if calls == 2 {
+			return o, failure
+		}
+		return apply(o)
+	})
+	if cmd != nil || !errors.Is(err, failure) || err.Error() != "OUTPUT-2: injected failure" {
+		t.Fatalf("unexpected edit failure: %v", err)
+	}
+	encode := w.Bindings.EncodeSession
+	w.Bindings.EncodeSession = func() ([]byte, error) { return nil, failure }
+	cmd, err = w.UpdateOutputs([]int{0, 1}, apply)
+	if cmd != nil || !errors.Is(err, failure) {
+		t.Fatalf("unexpected save failure: %v", err)
+	}
+	after, err := encode()
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("failed edit changed session", err)
+	}
+}
+
+func TestInitialSessionReadFailures(t *testing.T) {
+	w := fixture(t)
+	w.Definition.SessionFile = "local.yaml"
+	w.Definition.SessionTemplate = "template.yaml"
+	bad := errors.New("invalid session")
+	decode := func([]byte) error { return bad }
+	if err := w.ReadInitialSession("", true, decode); err != nil || w.Invalid != "" {
+		t.Fatalf("missing default: %v, %q", err, w.Invalid)
+	}
+	if err := w.ReadInitialSession("named.yaml", true, decode); !errors.Is(err, os.ErrNotExist) || w.Invalid == "" {
+		t.Fatalf("missing named session: %v, %q", err, w.Invalid)
+	}
+	template := filepath.Join(os.Getenv("HOME"), w.Definition.SessionTemplate)
+	if err := os.WriteFile(template, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := w.ReadInitialSession("", true, decode)
+	if !errors.Is(err, bad) || !strings.Contains(err.Error(), template) || w.Invalid != bad.Error() {
+		t.Fatalf("invalid template: %v, %q", err, w.Invalid)
+	}
+	if err := os.WriteFile("local.yaml", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ReadInitialSession("", true, decode); err != nil || w.Invalid != bad.Error() {
+		t.Fatalf("invalid local session: %v, %q", err, w.Invalid)
+	}
+}
+
+func TestDiscardAndPreviewSaveFailure(t *testing.T) {
+	w := fixture(t)
+	w.Discard = true
+	w.Invalid = "malformed session"
+	w.Bindings.Save = func() error {
+		if w.Invalid != "" {
+			t.Fatal("discard attempted to save an invalid session")
+		}
+		return errors.New("save failed")
+	}
+	if cmd := w.DiscardEdit(); cmd != nil || !w.Discard || w.Invalid != "save failed" {
+		t.Fatalf("discard failure: discard=%t invalid=%q", w.Discard, w.Invalid)
+	}
+	w.Invalid = ""
+	w.Bindings.PaneArgs = func(int) ([]string, error) {
+		t.Fatal("preview continued after failed save")
+		return nil, nil
+	}
+	if cmd := w.ShowCLICommand(); cmd != nil || w.Modal != "" || w.Status != "save failed" {
+		t.Fatalf("preview failure: modal=%q status=%q", w.Modal, w.Status)
 	}
 }

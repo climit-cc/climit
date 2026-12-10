@@ -1,0 +1,84 @@
+!ys-0
+
+def colon: ':'
+
+defn selector(label value):
+  text =: if((seq(value) && (value != 'default')) str(' ' value) '')
+  =>: str('[' label colon text ' ▾]')
+
+defn global-label(field label settings):
+  case field:
+    ('live' 'mouse' 'layover'):
+      str: if(settings.$field '[+] ' '[-] ') label
+    ('count' 'layout'): selector(label str(settings.$field))
+    else: str('[' label ']')
+
+defn output-label(kind label value summary):
+  case kind:
+    'toggles':
+      mark =: cond((value == true) '[+]' (value == false) '[-]' :else '[ ]')
+      str: mark ' ' label
+    'text':
+      str: label colon ' ' if((string?(value) && seq(value)) str(summary ' ') '') '[Edit]'
+    'button': str('[' label ']')
+    'controls': label
+    else: selector(label if(string?(value) value ''))
+
+defn standard-choices(menu n limit layouts formats):
+  case menu:
+    'output-select': mapv(\(str('OUTPUT-' _)) range(1 inc(n)))
+    'count': mapv(str range(1 inc(limit)))
+    'layout': layouts
+    'format': formats
+    else: nil
+
+defn panel-action(field kind has-args flags configured plugins copy):
+  cond:
+    (field == 'plugins') && plugins: 'plugin'
+    kind == 'toggles': 'toggle'
+    (has-args || flags) && configured: 'custom'
+    has-args: if((kind == 'text') 'text' 'choices')
+    field == 'format': 'format'
+    field == 'reset': 'reset'
+    (field == 'copy') && copy: 'copy'
+    else: 'custom'
+
+defn panel-source(field kind args custom plugins):
+  cond:
+    (field == 'plugins') && plugins: 'plugins'
+    kind == 'toggles': 'options'
+    args && not(custom): 'value'
+    field == 'format': 'format'
+    kind == 'button': 'button'
+    else: nil
+
+defn choice-label(flags priorities choices enabled preset value):
+  if empty?(flags):
+    then: if((preset && (value == '')) first(choices) value)
+    else:
+      or:
+        some _ priorities:
+          fn(rule):
+            keys label =: rule
+            matches =:
+              every? _ keys:
+                fn(key):
+                  if clojure::string/starts-with?(key '!'):
+                    then: not(contains?(enabled subs(key 1)))
+                    else: contains?(enabled key)
+            when matches:
+              =>: label
+        first: filter(\(contains?(enabled get(flags _))) choices)
+        first: choices
+
+defn choice-menu(choices inherited current custom):
+  values =:
+    if custom:
+      then: into(choices distinct(remove(\((_ == '') || contains?(set(choices) _)) [inherited current])))
+      else: choices
+  labels =:
+    if seq(inherited) && (first(values) == 'default'):
+      then: assoc(values 0 str('default (' inherited ')'))
+      else: values
+  idx =: first(keep-indexed(\(when((_2 == current) _1)) values))
+  vector: values labels (idx || 0)

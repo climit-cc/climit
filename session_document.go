@@ -6,6 +6,9 @@ package climit
 import (
 	"fmt"
 	"strings"
+
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 // SessionOutput describes a pane's explicit fields, extra settings and cached output.
@@ -16,11 +19,11 @@ type SessionOutput struct {
 	Text           *string
 }
 
+var encodeSession = ys.Function("climit.session", "encode")
+
 // EncodeSession preserves definition order and documents the first output.
 // The host's YAML encoder handles option values and literal input/output text.
 func (d Definition) EncodeSession(s WorkspaceSettings, text, version string, outputs []SessionOutput, dump func(any) ([]byte, error), scalar func(string) string) ([]byte, error) {
-	var out strings.Builder
-	out.WriteString(d.SessionHeader)
 	if version == "" {
 		version = "unknown"
 	}
@@ -28,111 +31,68 @@ func (d Definition) EncodeSession(s WorkspaceSettings, text, version string, out
 	if err != nil {
 		return nil, err
 	}
-	out.WriteString(d.Title + ": " + string(encodedVersion) + "\n")
-	for _, item := range []struct {
-		key   string
-		value bool
-	}{{"layover-options", s.Layover}, {"live", s.Live}, {"mouse", s.Mouse}} {
-		if description := d.Descriptions[item.key]; description != "" {
-			fmt.Fprintf(&out, "# %s\n", description)
-		}
-		fmt.Fprintf(&out, "%s: %t\n\n", item.key, item.value)
-	}
-	fmt.Fprintf(&out, "# Layout choices: %s\nlayout: %s\n", strings.ToLower(strings.Join(d.Layouts, ", ")), s.Layout)
-
-	if s.Split != 0 {
-		fmt.Fprintf(&out, "split: %g\n", s.Split)
-	}
 	input := scalar(text)
-	// A keep-chomped literal may already end with the required blank line.
-	if !strings.HasSuffix(input, "\n\n") {
-		input += "\n"
+	formats := make([]any, len(d.Formats))
+	for i, f := range d.Formats {
+		formats[i] = f.ID
 	}
-	out.WriteString("\ninput: " + input + "outputs:\n")
-	for slot, o := range outputs {
-		i := slot + 1
-
-		if i > 1 && !strings.HasSuffix(out.String(), "\n\n") {
-			out.WriteByte('\n')
-		}
-		fmt.Fprintf(&out, "  %d:\n", i)
-		comment := func(text string) {
-			if i == 1 && text != "" {
-				if !strings.HasSuffix(out.String(), "\n\n") {
-					out.WriteByte('\n')
-				}
-				out.WriteString("    # " + text + "\n")
-			}
-		}
-		if i == 1 {
-			out.WriteString("    # Output format:\n")
-			for _, format := range d.Formats {
-				out.WriteString("    # - " + format.ID + "\n")
-			}
-		}
-		fmt.Fprintf(&out, "    format: %s\n", o.Format)
+	toggle := func(k string, v bool) any { return lang.NewVector(k, d.Descriptions[k], v) }
+	toggles := lang.NewVector(toggle("layover-options", s.Layover), toggle("live", s.Live), toggle("mouse", s.Mouse))
+	split := ""
+	if s.Split != 0 {
+		split = fmt.Sprintf("%g", s.Split)
+	}
+	panes := make([]any, len(outputs))
+	for i, o := range outputs {
+		entries := make([]any, 0, len(d.Options)+len(d.SessionFields)+1)
 		for _, key := range d.SessionFields {
-			comment(d.Descriptions[key])
-			fmt.Fprintf(&out, "    %s:", key)
-			if value := o.Fields[key]; value != nil {
-				encoded, err := dump(value)
+			val := ""
+			if v := o.Fields[key]; v != nil {
+				b, err := dump(v)
 				if err != nil {
 					return nil, err
 				}
-				out.WriteString(" " + strings.TrimSuffix(string(encoded), "\n"))
+				val = " " + strings.TrimSuffix(string(b), "\n")
 			}
-			out.WriteByte('\n')
+			entries = append(entries, lang.NewVector(key, d.Descriptions[key], val))
 		}
-		comment(d.Descriptions["booleans"])
-		for _, name := range d.Options {
-			if description := d.Descriptions[name]; description != "" {
-				comment(description + " (boolean)")
+		entries = append(entries, lang.NewVector(nil, d.Descriptions["booleans"], nil))
+		for _, key := range d.Options {
+			val, desc := "", d.Descriptions[key]
+			if desc != "" {
+				desc += " (boolean)"
 			}
-			fmt.Fprintf(&out, "    %s:", name)
-			if value := o.Fields[name]; value != nil {
-				fmt.Fprintf(&out, " %t", value)
+			if v := o.Fields[key]; v != nil {
+				val = fmt.Sprintf(" %t", v)
 			}
-			out.WriteByte('\n')
+			entries = append(entries, lang.NewVector(key, desc, val))
 		}
-		writeMapping := func(value any) error {
-			data, err := dump(value)
-			if err != nil {
-				return err
-			}
-			for line := range strings.SplitSeq(strings.TrimSuffix(string(data), "\n"), "\n") {
-				out.WriteString("    " + line + "\n")
-			}
-			return nil
-		}
+		var extra, plugins, cached any
 		if o.Extra != nil {
-			if err := writeMapping(o.Extra); err != nil {
+			b, err := dump(o.Extra)
+			if err != nil {
 				return nil, err
 			}
+			extra = string(b)
 		}
 		if d.PluginControls != nil {
-			comment(d.Descriptions["plugins"])
-			plugins := o.Plugins
-			if plugins == nil {
-				plugins = map[string]any{}
+			value := o.Plugins
+			if value == nil {
+				value = map[string]any{}
 			}
-			if err := writeMapping(map[string]any{"plugins": plugins}); err != nil {
+			b, err := dump(map[string]any{"plugins": value})
+			if err != nil {
 				return nil, err
 			}
+			plugins = string(b)
 		}
 		if o.Text != nil {
-			comment("Latest output for this pane")
-			out.WriteString("    output: " + nestedSessionScalar(scalar(*o.Text)))
+			cached = scalar(*o.Text)
 		}
+		panes[i] = lang.NewVector(o.Format, lang.NewVector(entries...), extra, plugins, cached)
 	}
-	return []byte(out.String()), nil
-}
-
-func nestedSessionScalar(scalar string) string {
-	lines := strings.Split(strings.TrimSuffix(scalar, "\n"), "\n")
-	for i := 1; i < len(lines); i++ {
-		if lines[i] != "" {
-			lines[i] = "    " + lines[i]
-		}
-	}
-	return strings.Join(lines, "\n") + "\n"
+	result := encodeSession(d.SessionHeader, d.Title, string(encodedVersion), toggles,
+		strings.ToLower(strings.Join(d.Layouts, ", ")), s.Layout, split, input,
+		lang.NewVector(panes...), lang.NewVector(formats...), d.Descriptions["plugins"])
+	return []byte(result.(string)), nil
 }

@@ -1,0 +1,34 @@
+!ys-0
+
+def copying: 'Copying session URL...'
+def copy-prefix: 'Session URL copy failed: '
+def long-link: 'Long link; some sharing apps may truncate it.'
+
+defn clipboard-result(kind size error browser title status):
+  command? =: kind == 1
+  link? =: kind == 2
+  failed? =: some?(error)
+  title =:
+    cond:
+      command?:
+        message =: if(failed? 'Clipboard copy failed.' 'Cmd copied to clipboard.')
+        clojure::string/replace: title 'Copying command...' message
+      link? && failed? && not(browser): 'Share session - select and copy the URL'
+      else: title
+  expire? =: link? && not(failed?) && (size > 8192)
+  status =:
+    cond:
+      failed?:
+        cond:
+          command?: error
+          link?: str(copy-prefix error)
+          else: 'Clipboard unavailable. Select and copy the preview.'
+      expire?: long-link
+      link? && (status == copying): 'Ready'
+      else: status
+  vector: title status (link? && failed? && not(browser)) expire?
+
+defn advance-notice(text generation tick stage):
+  if (text == '') || (generation != tick):
+    then: nil
+    else: inc(stage)

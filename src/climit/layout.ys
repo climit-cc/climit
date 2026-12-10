@@ -1,0 +1,125 @@
+!ys-0
+
+# Favor readable cells, then the grid with fewer empty positions.
+defn choose-grid-columns(width height count reserved):
+  loop cols 1, best 0, score double(1.0e30), unused count:
+    if cols > count:
+      then: best
+      else:
+        rows =: (count + dec(cols)) // cols
+        cw =: quot(width (cols + reserved))
+        ch =: height // rows
+        holes =: cols * rows - count
+        if (cw >= 28) && (ch >= 6):
+          then:
+            distance =: abs(double(cw) / double(ch) - 2.5)
+            if (distance < score) || ((distance == score) && (holes < unused)):
+              recur: inc(cols), cols, distance, holes
+              recur: inc(cols), best, score, unused
+          else:
+            recur: inc(cols), best, score, unused
+
+defn grid-columns(w h n):
+  choose-grid-columns: w h n 0
+
+def zero: :[0 0 0 0]
+
+defn rect(x y w h): :[x y w h]
+
+defn positioned(input side outputs single): :[input side outputs single]
+
+defn cell(x y w h cols rows i):
+  col =: i % cols
+  row =: i // cols
+  left =: quot((col * w) cols)
+  top =: quot((row * h) rows)
+  right =: quot((inc(col) * w) cols)
+  bottom =: quot((inc(row) * h) rows)
+  rect: (x + left) (y + top) (right - left) (bottom - top)
+
+defn panes(x y w h n mode):
+  cond:
+    mode == 'columns':
+      cols =: inc(n)
+      when ((w // cols) >= 3) && (h >= 4):
+        mapv: \(cell(x y w h cols 1 _)) range(cols)
+    mode == 'rows':
+      step =: quot(h inc(n))
+      when (step >= 6) && (w >= 28):
+        mapv: \([x (y + (_ * step)) w step]) range(inc(n))
+    else:
+      grid =: mode == 'grid'
+      ih =: grid.if(h (h // 2))
+      ah =: grid.if(h (h - ih))
+      cols =: choose-grid-columns(w ah n grid.if(1 0))
+      iw =: grid.if(quot(w inc(cols)) w)
+      when (cols > 0) && (iw >= 28) && (ih >= 6):
+        ax =: grid.if((x + iw) x)
+        ay =: grid.if(y (y + ih))
+        aw =: grid.if((w - iw) w)
+        rows =: (n + dec(cols)) // cols
+        into: :[[x y iw ih]] mapv(\(cell(ax ay aw ah cols rows _)) range(n))
+
+defn arrange(width height n active help-width mode sidebar phone state split):
+  focus workspace layover maximized =: state
+  w =: max(1 width)
+  h =: max(1 (height - 3))
+  full =: :[0 1 w h]
+  empty-outs =: vec(repeat(max(n inc(active)) zero))
+  side? =: sidebar != ''
+  phone? =: phone != ''
+  output-controls =: set(qw(output format pane-config))
+  output? =: (workspace == 'output') || contains?(output-controls focus)
+  sw =:
+    cond:
+      phone? || layover || maximized || not(side?): 0
+      sidebar == 'help':
+        min: help-width max(1 if((w < 56) (w // 2) (w - 28)))
+      else:
+        min: 44 long(w * (1.0 - split))
+  side =:
+    cond:
+      phone? && side?: full
+      layover && side?:
+        wide =: maximized && (focus == 'side')
+        mw =: wide.if(width min(76 width))
+        mh =: wide.if((height - 3) min(34 (height - 3)))
+        rect: ((width - mw) // 2) (1 + ((height - 3 - mh) // 2)) mw mh
+      side? && not(maximized): :[0 1 sw h]
+      else: zero
+  cond:
+    phone? && side?: :[zero side empty-outs false]
+    phone? && not(maximized):
+      land =: phone == 'landscape'
+      iw =: land.if((w // 2) w)
+      ih =: land.if(h (h // 2))
+      out =: land.if([iw 1 (w - iw) h] [0 (1 + ih) w (h - ih)])
+      positioned: rect(0 1 iw ih) side put(empty-outs active out) false
+    else:
+      aw =: w - sw
+      boxes =: when-not(maximized panes(sw 1 aw h n mode))
+      if boxes:
+        then:
+          outputs =: into(vec(rest(boxes)) drop(n empty-outs))
+          positioned: first(boxes) side outputs false
+        else:
+          out? =: output? && (maximized || (focus != 'input'))
+          rect =: :[sw 1 aw h]
+          outputs =: out?.if(put(empty-outs active rect) empty-outs)
+          positioned: out?.if(zero rect) side outputs true
+
+defn menu-rect(w h row n scroll menu phone side pane):
+  width =: min(40 w)
+  height =: min((n + 2) max(1 (h - 3)))
+  sx sy =: side
+  px py =: pane
+  at-pane =: menu.in?(qw(format output-select))
+  x =:
+    cond:
+      menu == 'output-select': inc(px)
+      at-pane: px + if(phone 14 10)
+      else: sx + 3
+  anchor =: if(at-pane inc(py) (sy + 2 + row - scroll))
+  y =: inc(anchor)
+  y :if (((y + height) > (h - 2)) && (anchor >= height)) =: anchor - height
+  rect: max(0 min(x (w - width))) max(0 min(y (h - height - 2))) width height

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
+
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 type PluginInfo struct {
@@ -22,72 +24,42 @@ type PluginControl struct {
 	Selected          int
 }
 
+var buildPluginPanel = ys.Function("climit.settings", "plugin-panel")
+
 // PluginPanel combines the linked implementations and configured fields.
 func (d Definition) PluginPanel(mapping map[string]any, registry []PluginInfo) (controls []PluginControl) {
-	apis := map[string]bool{}
-	for _, r := range registry {
-		apis[r.API] = true
+	var registered []any
+	for _, entry := range registry {
+		name := entry.Name
+		if entry.Version != "" {
+			name += "@" + entry.Version
+		}
+		registered = append(registered, lang.NewVector(entry.API, name, entry.Default))
 	}
-	for api := range mapping {
-		if api == "import" {
-			continue
+	exists := lang.NewFnFunc1(func(api any) any {
+		_, ok := mapping[api.(string)]
+		return ok
+	})
+	disabled := lang.NewFnFunc1(func(api any) any {
+		name := api.(string)
+		return d.PluginDisabled(name, mapping[name])
+	})
+	selected := lang.NewFnFunc1(func(key any) any {
+		api := key.(string)
+		cfg := d.PluginConfig(api, mapping[api])
+		name, ok := cfg["name"].(string)
+		if !ok {
+			name = "default"
 		}
-		apis[api] = true
-	}
-	names := []string{}
-	for api := range apis {
-		names = append(names, api)
-	}
-	sort.Strings(names)
-	for _, api := range names {
-		value, exists := mapping[api]
-		marker := "[-]"
-		if exists && !d.PluginDisabled(api, value) {
-			marker = "[+]"
+		if version, ok := cfg["version"].(string); ok {
+			name += "@" + version
 		}
-		controls = append(controls, PluginControl{
-			Label: marker + " " + api, API: api, Field: "state",
-		})
-		disabled := d.PluginDisabled(api, value)
-		if !exists || (disabled && !slices.Contains(d.EditDisabledPlugins, api)) {
-			continue
-		}
-		cfg := d.PluginConfig(api, value)
-		choices := []string{"default"}
-		for _, r := range registry {
-			if r.API == api {
-				name := r.Name
-				if r.Version != "" {
-					name += "@" + r.Version
-				}
-				choices = append(choices, name)
-				if r.Default {
-					choices[0] = DefaultChoice(name)
-				}
-			}
-		}
-		selected := "default"
-		if name, ok := cfg["name"].(string); ok {
-			selected = name
-		}
-		if v, ok := cfg["version"].(string); ok {
-			selected += "@" + v
-		}
-		// The default choice is not a separate implementation.
-		if len(choices) > 2 && !disabled {
-			label := "  Implementation: ▾"
-			if selected != "default" {
-				label = "  Implementation: " + selected + " ▾"
-			}
-			controls = append(controls, PluginControl{
-				Label: label,
-				API:   api, Field: "implementation", Choices: choices,
-				Selected: max(0, slices.Index(choices, selected)),
-			})
-		}
-		if selected != "default" && selected != api {
-			continue
-		}
+		return name
+	})
+	fields := lang.NewFnFunc1(func(key any) any {
+		api := key.(string)
+		cfg := d.PluginConfig(api, mapping[api])
+		var rows []any
 		for _, spec := range d.PluginControls[api] {
 			field := PluginControl{API: api, Field: spec.ID, Choices: spec.Choices}
 			if !d.PluginFieldVisible(api, field.Field, cfg) {
@@ -114,8 +86,22 @@ func (d Definition) PluginPanel(mapping map[string]any, registry []PluginInfo) (
 			} else {
 				field.Label += " [Edit]"
 			}
-			controls = append(controls, field)
+			rows = append(rows, lang.NewVector(field.Label, api, field.Field, ys.Strings(field.Choices), field.Selected))
 		}
+		return lang.NewVector(rows...)
+	})
+	labels := buildPluginPanel(lang.NewVector(registered...), ys.Strings(slices.Collect(maps.Keys(mapping))),
+		exists, disabled, ys.Strings(d.EditDisabledPlugins), selected, fields)
+	for seq := lang.Seq(labels); seq != nil; seq = seq.Next() {
+		row := seq.First()
+		control := PluginControl{
+			Label: ys.Item(row, 0).(string), API: ys.Item(row, 1).(string),
+			Field: ys.Item(row, 2).(string), Selected: ys.Int(ys.Item(row, 4)),
+		}
+		if choices := ys.Item(row, 3); lang.Count(choices) != 0 {
+			control.Choices = ys.StringList(choices)
+		}
+		controls = append(controls, control)
 	}
 	return controls
 }

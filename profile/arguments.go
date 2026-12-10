@@ -11,63 +11,47 @@ import (
 	"strings"
 
 	tui "github.com/climit-cc/climit"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 func (p *Profile) fields() []tui.PanelItem {
 	return slices.Concat(p.Panels["output"], p.Command.Fields)
 }
 
-func (p *Profile) validate(o Output) error {
-	known := map[string]bool{}
-	for _, k := range p.Options {
-		known[k] = true
-		if v := o.Fields[k]; v != nil {
-			if _, ok := v.(bool); !ok {
-				return fmt.Errorf("%s requires a boolean", k)
-			}
-		}
-	}
+var validateFields = ys.Function("climit.commands", "validate-fields")
+var fieldArguments = ys.Function("climit.commands", "field-arguments")
+
+func (p *Profile) fieldRules() *lang.Vector {
+	var rules []any
 	for _, f := range p.fields() {
-		for _, k := range f.Flags {
-			known[k] = true
-			if v := o.Fields[k]; v != nil {
-				if _, ok := v.(bool); !ok {
-					return fmt.Errorf("%s requires a boolean", k)
-				}
-			}
+		var flags []any
+		for label, key := range f.Flags {
+			flags = append(flags, label, key)
 		}
-		if len(f.Args) == 0 {
-			continue
-		}
-		known[f.Field] = true
-		v := o.Fields[f.Field]
-		if v == nil {
-			continue
-		}
-		switch f.Kind {
-		case "switch":
-			if _, ok := v.(bool); !ok {
-				return fmt.Errorf("%s requires a boolean", f.Field)
-			}
-		case "integer":
-			n, ok := v.(int)
-			if !ok || !f.Custom && !slices.Contains(f.Choices, strconv.Itoa(n)) {
-				return fmt.Errorf("invalid %s: %v", f.Field, v)
-			}
-		case "text":
-			if _, ok := v.(string); !ok {
-				return fmt.Errorf("%s requires text", f.Field)
-			}
-		default:
-			if text, ok := v.(string); !ok || !slices.Contains(f.Choices, text) {
-				return fmt.Errorf("invalid %s choice %v", f.Field, v)
-			}
-		}
+		rules = append(rules, lang.NewVector(f.Field, f.Kind, ys.Strings(f.Choices),
+			f.Custom, lang.NewMap(flags...), ys.Strings(f.Args), ys.Strings(f.Formats),
+			ys.Strings(f.Aliases), ys.Strings(slices.Concat(f.Resets, f.Applies))))
 	}
-	for key := range o.Fields {
-		if !known[key] {
-			return fmt.Errorf("unknown option %q", key)
+	return lang.NewVector(rules...)
+}
+
+func fieldValues(fields tui.FieldValues) lang.IPersistentMap {
+	var pairs []any
+	for key, v := range fields {
+		var value any
+		if v != nil {
+			value = lang.NewVector(fmt.Sprintf("%T", v), fmt.Sprint(v))
 		}
+		pairs = append(pairs, key, value)
+	}
+	return lang.NewMap(pairs...)
+}
+
+func (p *Profile) validate(o Output) error {
+	quoted := lang.NewFnFunc1(func(key any) any { return strconv.Quote(key.(string)) })
+	if msg := validateFields(ys.Strings(p.Options), p.fieldRules(), fieldValues(o.Fields), quoted); msg != nil {
+		return errors.New(msg.(string))
 	}
 	if p.Validate != nil {
 		return p.Validate(o.Fields)
@@ -91,23 +75,7 @@ func (a *Application) arguments(slot int) ([]string, error) {
 			break
 		}
 	}
-	for _, f := range p.fields() {
-		if len(f.Formats) > 0 && !slices.Contains(f.Formats, o.Format) {
-			continue
-		}
-		for _, label := range f.Choices {
-			if k := f.Flags[label]; k != "" && o.Fields[k] == true {
-				args = append(args, "--"+k)
-			}
-		}
-		v := o.Fields[f.Field]
-		if v == nil || v == "" || v == false || len(f.Choices) > 0 && v == f.Choices[0] {
-			continue
-		}
-		for _, arg := range f.Args {
-			args = append(args, strings.ReplaceAll(arg, "{value}", fmt.Sprint(v)))
-		}
-	}
+	args = append(args, ys.StringList(fieldArguments(p.fieldRules(), fieldValues(o.Fields), o.Format))...)
 	for _, key := range p.Options {
 		if v, ok := o.Fields[key].(bool); ok {
 			args = append(args, p.ToggleArguments(key, v)...)
@@ -242,62 +210,38 @@ func (p *Profile) parse(args []string) (Output, error) {
 	return o, p.validate(o)
 }
 
+var readOption = ys.Function("climit.commands", "read-option")
+
 func (p *Profile) readOption(o *Output, item string) error {
-	key, value, has := strings.Cut(item, "=")
-	for _, f := range p.fields() {
-		if len(f.Args) != 2 || f.Args[0] != p.Command.OptionsFlag {
-			continue
+	key, value, assigned := strings.Cut(item, "=")
+	var aliases []any
+	for name, keys := range p.OptionAliases {
+		if keys != nil {
+			aliases = append(aliases, name, ys.Strings(keys))
 		}
-		if f.Kind == "preset" && !has && slices.Contains(f.Choices[1:], key) {
-			o.Fields[f.Field] = key
-			for _, k := range slices.Concat(f.Resets, f.Applies) {
-				delete(o.Fields, k)
-			}
-			return nil
-		}
-		prefix, suffix, ok := strings.Cut(f.Args[1], "{value}")
-		if !ok || prefix == "" {
-			continue
-		}
-		raw := item
-		if slices.Contains(f.Aliases, key) {
-			raw = f.Field + "=" + value
-		}
-		if !strings.HasPrefix(raw, prefix) || !strings.HasSuffix(raw, suffix) {
-			continue
-		}
-		v := strings.TrimSuffix(strings.TrimPrefix(raw, prefix), suffix)
-		if f.Kind == "integer" {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				return err
-			}
-			o.Fields[f.Field] = n
-		} else {
-			o.Fields[f.Field] = v
-		}
-		return nil
 	}
-	key, neg := strings.CutPrefix(key, "no-")
-	v := !neg
-	if has {
+	write := lang.NewFnFunc3(func(name, kind, text any) any {
+		var value any = text
 		var err error
-		v, err = strconv.ParseBool(value)
-		if err != nil {
-			return err
+		switch kind {
+		case "integer":
+			value, err = strconv.Atoi(text.(string))
+		case "bool":
+			value, err = strconv.ParseBool(text.(string))
 		}
-	}
-	names := p.OptionAliases[key]
-	if names == nil {
-		names = []string{key}
-	}
-	for _, k := range names {
-		if !slices.Contains(p.Options, k) {
-			return fmt.Errorf("unknown option %q", item)
+		if err == nil && name != nil {
+			o.Fields[name.(string)] = value
 		}
-		o.Fields[k] = v
+		return err
+	})
+	result := readOption(item, key, value, assigned, p.Command.OptionsFlag, p.fieldRules(),
+		ys.Strings(p.Options), lang.NewMap(aliases...), lang.NewVector(write,
+			lang.NewFnFunc1(func(key any) any { delete(o.Fields, key.(string)); return nil })))
+	if result == "unknown" {
+		return fmt.Errorf("unknown option %q", item)
 	}
-	return nil
+	err, _ := result.(error)
+	return err
 }
 
 // OutputFormatFlags maps CLI flag names, including aliases, to output IDs.

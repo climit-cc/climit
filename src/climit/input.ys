@@ -1,0 +1,183 @@
+!ys-0
+
+# Decide a key's effect before the Go host touches widgets or runs commands.
+defn key-action(key pending quit shortcut menu focus side maximized options):
+  cond:
+    (key == 'ctrl+c') && not(pending): 'arm-quit'
+    (key == 'ctrl+c') || (key == quit): 'quit'
+    seq(menu):
+      case key:
+        'esc': 'dismiss-menu'
+        ('up' 'left'): 'previous-choice'
+        ('down' 'right'): 'next-choice'
+        ('enter' 'space'): 'choose'
+        else: 'ignore'
+    key == 'tab': 'next-focus'
+    key == 'shift+tab': 'previous-focus'
+    key == 'pgup': 'page-up'
+    key == 'pgdown': 'page-down'
+    key == 'esc':
+      cond:
+        maximized: 'restore-layout'
+        seq(side): 'dismiss-side'
+        else: 'ignore'
+    seq(shortcut):
+      cond:
+        (shortcut == 'config') && options && focus.in?(qw(output format pane-config)): 'output-options'
+        (shortcut == 'config') && (focus == 'side') && (side == 'output'): 'dismiss-side'
+        else: 'shortcut'
+    focus == 'side':
+      case key:
+        'up': 'side-up'
+        'down': 'side-down'
+        ('enter' 'space'): 'activate-side'
+        else: 'ignore'
+    (focus != 'input') && key.in?(qw(enter space)): 'activate-focus'
+    else: 'read-pane'
+
+defn shown-help?(row browser live hidden run):
+  key =: first(clojure::string/split(clojure::string/trim(row) /[ ]/))
+  key =: clojure::string/lower-case(or(key ''))
+  if clojure::string/starts-with?(key 'ctrl-'):
+    then:
+      letter =: subs(key 5)
+      not: (live && (run == str('ctrl+' letter))) ||
+        (browser && contains?(hidden letter))
+    else: true
+
+defn help-rows(rows phone browser live hidden run extra):
+  rows :if not(phone) =: conj(rows '' str('Output controls:' ' < > move, + duplicate, X close.'))
+  rows =: filterv(\(shown-help?(_ browser live hidden run)) rows)
+  if browser:
+    then: into(conj(rows '') extra)
+    else: rows
+
+defn inside?(rect x y):
+  left top width height =: rect
+  and: (x >= left) (x < (left + width)) (y >= top) (y < (top + height))
+
+defn pointer-hit(x y width browser sidebar side scroll input outputs):
+  sx sy sw sh =: side
+  ix iy iw ih =: input
+  cond:
+    y == 0:
+      if not(browser) && (x == dec(width)):
+        then: :['quit']
+        else: :['header']
+    sidebar && (y == inc(sy)) && (x >= (sx + sw - 8)) && (x < (sx + sw - 1)):
+      =>: :['dismiss-side']
+    inside?(side x y): :['side' (y - sy - 2 + scroll)]
+    inside?(input x y):
+      if (y == inc(iy)) && (x >= (ix + 8)) && (x < (ix + 15)):
+        then: :['clear']
+        else: :['input' (x - ix - 1) (y - iy - 2)]
+    else:
+      first:
+        keep-indexed _ outputs:
+          fn(i rect):
+            when inside?(rect x y):
+              left top w h =: rect
+              =>: :['output' i (x - left - 1) (y == inc(top))]
+
+defn output-hit(x phone start controls enabled title-width format-width options):
+  cond:
+    not(phone) && (start >= 0) && (x >= start):
+      pos =: x - start
+      index =: pos // 2
+      when even?(pos) && (index < count(controls)):
+        key =: subs(controls index inc(index))
+        when clojure::string/includes?(enabled key):
+          =>: key
+    phone && (x >= 0) && (x < title-width): 'output'
+    else:
+      offset =: x - title-width - 1
+      cond:
+        (offset >= 0) && (offset < format-width): 'format'
+        options && (offset > format-width) && (offset < (format-width + 10)):
+          =>: 'pane-config'
+        else: nil
+
+defn focus-digit(key limit n):
+  index =: clojure::string/index-of('0123456789' key)
+  cond:
+    key == 'esc': :[true nil]
+    (count(key) != 1) || nil?(index) || (index > limit): :[false nil]
+    index == 0: :[true 'input' 0]
+    index <= n: :[true 'output' dec(index)]
+    else: :[true nil]
+
+defn navigation-hint(shortcut mouse):
+  key =: clojure::string/upper-case(clojure::string/replace-first(shortcut /^ctrl\+/ ''))
+  control =: clojure::string/starts-with?(shortcut 'ctrl+')
+  key :if control =: str('Ctrl-' key)
+  hint =: 'Tab key to navigate.'
+  hint :if seq(key) =: str(hint ' ' key ' for Help.')
+  if mouse:
+    then: str('Use Mouse or ' hint)
+    else: hint
+
+# Work directly with the workspace, sharing its state with the Go host.
+defn workspace-action(w name functions hooks):
+  arrange changed save focus-input notify batch open-browser quit =: hooks
+  pane-action encode share args-for format =: functions
+  input =: (. w Input)
+  focus =: (. w Focus)
+  active =: (. w Active)
+  actions =: (. (. w Bindings) Actions)
+  custom =: get(actions name)
+  edit =:
+    fn(text message):
+      =>: (. input SetValue text)
+      focus-input:
+      batch: changed() notify(message)
+  cond:
+    custom: custom()
+    some(\(_ == name) ['<' '>' '+' 'X']) && some?(pane-action):
+      pane-action: name
+    (name == 'edit-settings') && some?(encode):
+      =>: (. w EditSettings)
+    (name == 'title') && not((. w Browser)) && seq((. w RepositoryURL)):
+      =>: (. w OpenURL (. w RepositoryURL) open-browser)
+    (name == 'web') && some?(share): (. w OpenWeb)
+    (name == 'share') && some?(share): (. w Share)
+    (name == 'paneedit') && some?(encode): (. w EditFocused)
+    (name == 'run') && some?(args-for): (. w RunAll)
+    (name == 'command') && some?(args-for): (. w ShowCLICommand)
+    name == 'layout': (. w NextLayout)
+    (name == 'tab') && ((. focus Kind) == 'input'):
+      =>: (. input InsertString "\t")
+      batch: changed() notify('Tab inserted')
+    (name == 'insert') && ((. focus Kind) == 'output'):
+      pane =: nth((. w Panes) (. focus Slot))
+      edit: (. pane Raw) 'Output copied to input'
+    name == 'clear': edit('' 'Input cleared')
+    name == 'maximize':
+      maximized =: not((. w Maximized))
+      set!: (. w Maximized) maximized
+      arrange:
+      notify: if(maximized 'Pane maximized' 'Layout restored')
+    name == 'quit':
+      error =: save()
+      if error:
+        then:
+          set!: (. w Status) (. error Error)
+          =>: nil
+        else:
+          =>: (. w StopPanes)
+          =>: quit
+    else:
+      case name:
+        'config': (. w OpenSide 'global')
+        'pane-config': (. w OpenSide 'output')
+        'help': (. w OpenSide 'help')
+        'pane':
+          set!: (. w PanePending) true
+        'format':
+          set!: (. w Menu) 'format'
+          set!: (. w Choice) format(active)
+        'output':
+          when seq((. w PhoneOrientation)):
+            set!: (. w Menu) 'output-select'
+            set!: (. w Choice) active
+        else: nil
+      arrange:

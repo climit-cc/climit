@@ -6,8 +6,10 @@ package climit
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
+
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 func (w *Workspace) GlobalItems() []PanelItem {
@@ -23,39 +25,27 @@ func (w *Workspace) GlobalItems() []PanelItem {
 	return items
 }
 
+var globalLabel = ys.Function("climit.panels", "global-label")
+var selectorLabel = ys.Function("climit.panels", "selector")
+var standardChoices = ys.Function("climit.panels", "standard-choices")
+
 func (w *Workspace) GlobalPanel() Panel {
 	id := 0
+	layout := ""
+	if len(w.Definition.Layouts) != 0 {
+		layout = w.Definition.Layouts[w.layoutIndex()]
+	}
+	settings := lang.NewMap("live", w.Settings.Live, "mouse", w.Settings.Mouse,
+		"layover", w.Settings.Layover, "count", w.Settings.Count, "layout", layout)
 	return buildPanel(w.GlobalItems(), w.Browser, w.GlobalRow, w.Focus.Kind == "side", func(item PanelItem) []PanelControl {
-		label := "[" + item.Label + "]"
-		switch item.Field {
-		case "live", "mouse", "layover":
-			value := w.Settings.Live
-			switch item.Field {
-			case "mouse":
-				value = w.Settings.Mouse
-			case "layover":
-				value = w.Settings.Layover
-			}
-			prefix := "[-] "
-			if value {
-				prefix = "[+] "
-			}
-			label = prefix + item.Label
-		case "count":
-			label = Selector(item.Label, strconv.Itoa(w.Settings.Count))
-		case "layout":
-			label = Selector(item.Label, w.Definition.Layouts[w.layoutIndex()])
-		}
+		label := globalLabel(item.Field, item.Label, settings).(string)
 		id++
 		return []PanelControl{{ID: id - 1, Label: label}}
 	})
 }
 
 func Selector(label, value string) string {
-	if value != "" && value != "default" {
-		return "[" + label + ": " + value + " ▾]"
-	}
-	return "[" + label + ": ▾]"
+	return selectorLabel(label, value).(string)
 }
 
 func (w *Workspace) layoutIndex() int {
@@ -107,52 +97,27 @@ func (w *Workspace) ActivateGlobal(resume, reset func() Command) Command {
 	return notice
 }
 
+var helpRows = ys.Function("climit.input", "help-rows")
+
 func (w *Workspace) HelpRows() []string {
-	rows := strings.Split(w.Definition.Help, "\n")
-	if w.PhoneOrientation() == "" {
-		rows = append(rows, "", "Output controls: < > move, + duplicate, X close.")
-	}
-	rows = slices.DeleteFunc(rows, func(row string) bool {
-		key, _, _ := strings.Cut(strings.TrimSpace(row), " ")
-		letter, ctrl := strings.CutPrefix(strings.ToLower(key), "ctrl-")
-		if !ctrl {
-			return false
-		}
-		if w.Settings.Live && "ctrl+"+letter == w.Definition.Shortcuts["run"] {
-			return true
-		}
-		return w.Browser && slices.Contains(w.Definition.Site.HiddenHelpKeys, letter)
-	})
-	if w.Browser {
-		rows = append(append(rows, ""), strings.Split(w.Definition.Site.Help, "\n")...)
-	}
-	return rows
+	d := w.Definition
+	return ys.StringList(helpRows(ys.Strings(strings.Split(d.Help, "\n")), w.PhoneOrientation() != "",
+		w.Browser, w.Settings.Live, lang.NewSet(ys.Values(d.Site.HiddenHelpKeys)...),
+		d.Shortcuts["run"], ys.Strings(strings.Split(d.Site.Help, "\n"))))
 }
 
 // StandardChoices supplies the options common to all workspaces.
 func (w *Workspace) StandardChoices() []string {
-	switch w.Menu {
-	case "output-select", "count":
-		count := w.Settings.Count
-		prefix := "OUTPUT-"
-		if w.Menu == "count" {
-			count, prefix = w.Definition.MaxOutputs, ""
-		}
-		choices := make([]string, count)
-		for i := range choices {
-			choices[i] = prefix + strconv.Itoa(i+1)
-		}
-		return choices
-	case "layout":
-		return w.Definition.Layouts
-	case "format":
-		choices := make([]string, len(w.Definition.Formats))
-		for i, format := range w.Definition.Formats {
-			choices[i] = format.Label
-		}
-		return choices
+	var formats []string
+	for _, format := range w.Definition.Formats {
+		formats = append(formats, format.Label)
 	}
-	return nil
+	result := standardChoices(w.Menu, w.Settings.Count, w.Definition.MaxOutputs,
+		ys.Strings(w.Definition.Layouts), ys.Strings(formats))
+	if result == nil {
+		return nil
+	}
+	return ys.StringList(result)
 }
 
 func (w *Workspace) NextLayout() Command {

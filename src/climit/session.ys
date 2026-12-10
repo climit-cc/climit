@@ -1,0 +1,93 @@
+!ys-0
+
+def hash-mark: '#'
+def separator: ': '
+
+# Scalar encoding is supplied by the host so sessions use its YAML dialect.
+defn blank-line(text):
+  if clojure::string/ends-with?(text "\n\n"):
+    then: text
+    else: str(text "\n")
+
+defn append-comment(text description first?):
+  if first? && seq(description):
+    then: str(blank-line(text) "    " hash-mark " " description "\n")
+    else: text
+
+defn indent-block(text keep-empty):
+  lines =: clojure::string/split(text /\n/ -1)
+  lines :if (seq(text) && (last(lines) == '')) =: pop(lines)
+  str _ "\n":
+    clojure::string/join "\n":
+      map _ lines:
+        fn(line):
+          if keep-empty || seq(line):
+            then: str('    ' line)
+            else: ''
+
+defn fields(text entries first?):
+  reduce _ text entries:
+    fn(text entry):
+      name description encoded =: entry
+      text =: append-comment(text description first?)
+      if some?(name):
+        then: str(text "    " name ":" encoded "\n")
+        else: text
+
+defn output(text index pane formats plugins-comment):
+  format entries extra plugins cached =: pane
+  first? =: index == 0
+  text :if not(first?) =: blank-line(text)
+  text =: str(text "  " inc(index) ":\n")
+  text :if first? =:
+    str: text "    " hash-mark " Output format:\n" apply(str map(\(str("    " hash-mark " - " _ "\n")) formats))
+  text =:
+    fields: str(text "    format" separator format "\n") entries first?
+  text :if some?(extra) =: str(text indent-block(extra true))
+  text :if some?(plugins) =:
+    str: append-comment(text plugins-comment first?) indent-block(plugins true)
+  if some?(cached):
+    then:
+      str: append-comment(text 'Latest output for this pane' first?),
+        "    output" separator clojure::string/replace-first(indent-block(cached false) /^    / '')
+    else: text
+
+defn encode(header title version toggles layouts mode split input panes formats plugins-comment):
+  top =: str(header title separator version "\n")
+  top =:
+    reduce _ top toggles:
+      fn(s toggle):
+        key description enabled =: toggle
+        s :if seq(description) =: str(s hash-mark " " description "\n")
+        str: s key separator enabled "\n\n"
+  top =: str(top hash-mark " Layout choices" separator layouts "\nlayout" separator mode "\n")
+  top :if seq(split) =: str(top "split" separator split "\n")
+  top =: str(top "\ninput" separator blank-line(input) "outputs:\n")
+  reduce-kv _ top panes:
+    fn(text index pane):
+      output: text index pane formats plugins-comment
+
+defn layout-name(layouts version value):
+  cond:
+    (version < 0) || (version > 2): :[nil str('unsupported session version ' version)]
+    nil?(value): :[clojure::string/lower-case(first(layouts)) nil]
+    string?(value): :[value nil]
+    integer?(value):
+      idx =: if(((value == 4) && (count(layouts) == 4)) 3 value)
+      if (idx >= 0) && (idx < count(layouts)):
+        then: :[clojure::string/lower-case(layouts.$idx) nil]
+        else: :[nil 'invalid layout']
+    else: :[nil 'invalid layout']
+
+defn output-header(slots count-key limit mode layout-ok quote-name split-ok):
+  n =: if((count-key == 0) count(slots) count-key)
+  layout =: if((mode == 'focus') 'grid' mode)
+  removed =: filterv(\((_ > n) && (_ <= limit)) slots)
+  error =:
+    cond:
+      (n < 1) || (n > limit): str('output-count must be 1-' limit)
+      not(layout-ok(layout)): str('invalid layout ' quote-name(layout))
+      not(split-ok): 'invalid split'
+      (count(slots) - count(removed)) != n: str('outputs must contain keys 1 through ' n)
+      else: nil
+  vector: n layout removed error

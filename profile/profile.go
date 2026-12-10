@@ -12,7 +12,9 @@ import (
 	"strings"
 
 	tui "github.com/climit-cc/climit"
+	"github.com/climit-cc/climit/internal/ys"
 	"github.com/climit-cc/climit/textarea"
+	"github.com/glojurelang/glojure/pkg/lang"
 	"gopkg.in/yaml.v3"
 )
 
@@ -238,36 +240,26 @@ func (a *Application) inherited(f tui.PanelItem) string {
 	return display(f, vals[f.Field])
 }
 
+var choiceLabel = ys.Function("climit.panels", "choice-label")
+var choiceMenu = ys.Function("climit.panels", "choice-menu")
+
 func (a *Application) label(f tui.PanelItem) string {
-	o := a.output()
-	if len(f.Flags) > 0 {
-		// Legacy documents can have several flags set. Priority specifies display order.
-		for _, rule := range f.Prefer {
-			ok := true
-			for _, key := range rule.When {
-				name, negated := strings.CutPrefix(key, "!")
-				enabled, _ := o.Fields[name].(bool)
-				if enabled == negated {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				return rule.Value
-			}
-		}
-		for _, label := range f.Choices {
-			if o.Fields[f.Flags[label]] == true {
-				return label
-			}
-		}
-		return f.Choices[0]
+	fields := a.output().Fields
+	var flags, enabled, priorities []any
+	for label, key := range f.Flags {
+		flags = append(flags, label, key)
 	}
-	v := display(f, o.Fields[f.Field])
-	if v == "" && f.Kind == "preset" {
-		return f.Choices[0]
+	for key, value := range fields {
+		if active, ok := value.(bool); ok && active {
+			enabled = append(enabled, key)
+		}
 	}
-	return v
+	for _, rule := range f.Prefer {
+		priorities = append(priorities, lang.NewVector(ys.Strings(rule.When), rule.Value))
+	}
+	value := display(f, fields[f.Field])
+	return choiceLabel(lang.NewMap(flags...), lang.NewVector(priorities...), ys.Strings(f.Choices),
+		lang.NewSet(enabled...), f.Kind == "preset", value).(string)
 }
 
 func (a *Application) values(bool) map[string][]tui.PanelValue {
@@ -343,20 +335,10 @@ func (a *Application) activate(sel tui.PanelSelection) tui.Command {
 	if len(f.Choices) == 0 {
 		return nil
 	}
-	choices := slices.Clone(f.Choices)
-	inherited := a.inherited(f)
-	if f.Custom {
-		for _, v := range []string{inherited, current} {
-			if v != "" && !slices.Contains(choices, v) {
-				choices = append(choices, v)
-			}
-		}
-	}
-	labels := slices.Clone(choices)
-	if inherited != "" && choices[0] == "default" {
-		labels[0] = tui.DefaultChoice(inherited)
-	}
-	return a.OpenChoices(f.Field, labels, max(0, slices.Index(choices, current)), func(i int) tui.Command { return apply(choices[i]) })
+	menu := choiceMenu(ys.Strings(f.Choices), a.inherited(f), current, f.Custom)
+	values := ys.StringList(ys.Item(menu, 0))
+	return a.OpenChoices(f.Field, ys.StringList(ys.Item(menu, 1)), ys.Int(ys.Item(menu, 2)),
+		func(i int) tui.Command { return apply(values[i]) })
 }
 
 func dump(value any) ([]byte, error) {

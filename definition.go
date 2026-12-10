@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 	"gopkg.in/yaml.v3"
 )
 
@@ -139,6 +142,8 @@ type Definition struct {
 }
 
 // DecodeDefinition parses and validates one YAML definition.
+var validateDefinition = ys.Function("climit.definition", "validate")
+
 func DecodeDefinition(data []byte) (Definition, error) {
 	var d Definition
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -150,114 +155,78 @@ func DecodeDefinition(data []byte) (Definition, error) {
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return d, errors.New("expected one TUI definition")
 	}
-	if d.Title == "" || d.Layout == "" || len(d.Outputs) == 0 {
-		return d, errors.New("TUI definition requires a title, layout, and output")
-	}
-	if d.MaxOutputWidth < 0 {
-		return d, errors.New("max-output-width cannot be negative")
-	}
-	if d.MaxOutputs < len(d.Outputs) {
-		return d, errors.New("max-outputs must accommodate the initial outputs")
-	}
-	if !(d.Split.Min > 0 && d.Split.Max < 1 && d.Split.Contains(d.Split.Default)) {
-		return d, errors.New("split must have 0 < min <= default <= max < 1")
-	}
-	ids := map[string]bool{}
-	for _, format := range d.Formats {
-		if format.ID == "" || format.Label == "" || ids[format.ID] {
-			return d, fmt.Errorf("invalid or duplicate TUI format %q", format.ID)
-		}
-		ids[format.ID] = true
-	}
-	for _, id := range d.Outputs {
-		if !ids[id] {
-			return d, fmt.Errorf("unknown initial output format %q", id)
-		}
+	var formats, plugins, fields []any
+	for _, f := range d.Formats {
+		formats = append(formats, lang.NewVector(f.ID, f.Label))
 	}
 	for _, group := range d.PluginControls {
-		for _, field := range group {
-			if field.Kind == "mapping-choice" && len(field.Choices) < 2 {
-				return d, fmt.Errorf("%s requires a default and at least one explicit choice", field.ID)
-			}
+		for _, f := range group {
+			plugins = append(plugins, lang.NewVector(f.ID, f.Kind, len(f.Choices)))
 		}
 	}
-	if len(d.CopySettings) > 64 {
-		return d, errors.New("copy-settings accepts at most 64 categories")
+	for _, f := range d.Panels["output"] {
+		if len(f.Args) != 0 {
+			fields = append(fields, lang.NewVector(f.Field, f.Kind, ys.Strings(f.Choices)))
+		}
 	}
-	groups := map[string]bool{}
-	for _, name := range d.CopySettings {
-		if name == "" || groups[name] {
-			return d, fmt.Errorf("empty or duplicate copy-settings category %q", name)
-		}
-		groups[name] = true
-	}
-	fields := map[string]bool{}
-	for _, field := range d.Panels["output"] {
-		if len(field.Args) == 0 {
-			continue
-		}
-		if field.Field == "" || fields[field.Field] || (len(field.Choices) < 2 && field.Kind != "text") {
-			return d, fmt.Errorf("invalid or duplicate output choice field %q", field.Field)
-		}
-		fields[field.Field] = true
-		seen := map[string]bool{}
-		for _, choice := range field.Choices {
-			if choice == "" || seen[choice] {
-				return d, fmt.Errorf("invalid or duplicate %s choice %q", field.Field, choice)
-			}
-			seen[choice] = true
-		}
+	msg := validateDefinition(d.Title, d.Layout, ys.Strings(d.Outputs), d.MaxOutputWidth,
+		d.MaxOutputs, lang.NewVector(d.Split.Min, d.Split.Default, d.Split.Max),
+		lang.NewVector(formats...), lang.NewVector(plugins...), ys.Strings(d.CopySettings),
+		lang.NewVector(fields...), lang.NewFnFunc1(func(v any) any { return strconv.Quote(v.(string)) }))
+	if msg != nil {
+		return d, errors.New(msg.(string))
 	}
 	return d, nil
 }
 
 // FieldDefault resolves an inherited choice from the current configuration.
 func (d Definition) FieldDefault(group, key string, values map[string]any) string {
+	var rules []any
 	for _, field := range d.PluginControls[group] {
 		if field.ID != key {
 			continue
 		}
 		for _, rule := range field.DefaultWhen {
+			var others any
 			if rule.OtherThan != nil {
-				for name := range values {
-					if !slices.Contains(rule.OtherThan, name) {
-						return rule.Value
-					}
-				}
-				continue
+				others = lang.NewSet(ys.Values(rule.OtherThan)...)
 			}
-			if got, ok := values[rule.Field]; ok && fmt.Sprint(got) == rule.Equals {
-				return rule.Value
-			}
+			rules = append(rules, lang.NewVector(others, rule.Field, rule.Equals, rule.Value))
 		}
 		if field.Default != "" {
-			return field.Default
+			rules = append(rules, lang.NewVector(nil, nil, nil, field.Default))
 		}
 	}
-	return "default"
+	entries := make([]any, 0, 2*len(values))
+	for k, v := range values {
+		entries = append(entries, k, fmt.Sprint(v))
+	}
+	return fieldDefault(lang.NewVector(rules...), lang.NewMap(entries...)).(string)
 }
 
+var fieldDefault = ys.Function("climit.settings", "field-default")
+var fieldVisible = ys.Function("climit.settings", "visible")
+
 func (d Definition) FieldVisible(group, key string, values map[string]any) bool {
+	var absent []string
+	var conditions []any
 	for _, field := range d.PluginControls[group] {
-		if field.ID != key {
-			continue
-		}
-		for _, key := range field.Absent {
-			if _, ok := values[key]; ok {
-				return false
-			}
-		}
-		for key, want := range field.When {
-			got, _ := values[key].(string)
-			if got == "" {
-				got = d.FieldDefault(group, key, values)
-			}
-			if got != want {
-				return false
+		if field.ID == key {
+			absent = append(absent, field.Absent...)
+			for name, want := range field.When {
+				conditions = append(conditions, lang.NewVector(name, want))
 			}
 		}
 	}
-	return true
+	present := lang.NewFnFunc1(func(k any) any { _, ok := values[k.(string)]; return ok })
+	valueFor := lang.NewFnFunc1(func(k any) any {
+		name := k.(string)
+		if v, _ := values[name].(string); v != "" {
+			return v
+		}
+		return d.FieldDefault(group, name, values)
+	})
+	return fieldVisible(ys.Strings(absent), lang.NewVector(conditions...), present, valueFor).(bool)
 }
 
 // SettingsKeys lists the fields transferred together for a configured category.

@@ -1,0 +1,57 @@
+!ys-0
+
+defn repeated-or-blank(names):
+  loop names names, seen set([]):
+    when seq(names):
+      name =: first(names)
+      if (name == '') || contains?(seen name):
+        then: name
+        else:
+          recur: rest(names), conj(seen name)
+
+defn format-error(formats):
+  loop entries formats, seen set([]):
+    when seq(entries):
+      id label =: first(entries)
+      if (id == '') || (label == '') || contains?(seen id):
+        then: id
+        else:
+          recur: rest(entries), conj(seen id)
+
+defn panel-error(fields quoted):
+  loop fields fields, seen set([]):
+    when seq(fields):
+      id kind choices =: first(fields)
+      bad =: repeated-or-blank(choices)
+      cond:
+        (id == '') || contains?(seen id) || ((count(choices) < 2) && (kind != 'text')):
+          str('invalid or duplicate output choice field ' quoted(id))
+        some?(bad): str('invalid or duplicate ' id ' choice ' quoted(bad))
+        else:
+          recur: rest(fields), conj(seen id)
+
+defn validate(title layout outputs max-width limit split formats plugins groups fields quoted):
+  min default max =: split
+  ids =: set(map(first formats))
+  bad-format =: format-error(formats)
+  missing =: first(remove(ids outputs))
+  invalid-plugin =:
+    first:
+      filter _ plugins:
+        fn(spec):
+          id kind n =: spec
+          =>: (kind == 'mapping-choice') && (n < 2)
+  group =: repeated-or-blank(groups)
+  cond:
+    (title == '') || (layout == '') || empty?(outputs):
+      =>: 'TUI definition requires a title, layout, and output'
+    max-width < 0: 'max-output-width cannot be negative'
+    limit < count(outputs): 'max-outputs must accommodate the initial outputs'
+    not((0 < min) && (min <= default) && (default <= max) && (max < 1)):
+      =>: 'split must have 0 < min <= default <= max < 1'
+    some?(bad-format): str('invalid or duplicate TUI format ' quoted(bad-format))
+    some?(missing): str('unknown initial output format ' quoted(missing))
+    invalid-plugin: str(first(invalid-plugin) ' requires a default and at least one explicit choice')
+    count(groups) > 64: 'copy-settings accepts at most 64 categories'
+    some?(group): str('empty or duplicate copy-settings category ' quoted(group))
+    else: panel-error(fields quoted)

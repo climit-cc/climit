@@ -1,0 +1,96 @@
+!ys-0
+
+defn session-link?(text):
+  and:
+    clojure::string/starts-with?: text 'http'
+    clojure::string/includes?: text '#session=v1.'
+
+defn scroll-amount(key height):
+  page =: max(1 (height - 4))
+  deltas =: :{'up' -1 'down' 1 'pgup' (0 - page) 'pgdown' page}
+  =>: deltas.$key
+
+# A share preview consumes scrolling keys before a pending pane shortcut.
+# The host supplies focus-digit because recognizing a digit changes focus.
+defn key-route(key modal height focus-digit state):
+  field failed suspend browser invalid discard edit =: state
+  delta =: when(session-link?(modal) scroll-amount(key height))
+  cond:
+    some?(delta): delta
+    focus-digit(): 'arrange'
+    field:
+      case key:
+        'enter': 'apply-field'
+        'esc': 'close-field'
+        else: 'field'
+    failed: 'config-file'
+    seq(key) && (key == suspend): if(browser 'ignore' 'suspend')
+    invalid:
+      cond:
+        key.in?(['tab' 'shift+tab' 'left' 'right']): 'toggle-discard'
+        (key == 'r') || (key == edit): 'edit-settings'
+        key == 'd': 'discard'
+        key.in?(qw(enter space)): if(discard 'discard' 'edit-settings')
+        else: 'ignore'
+    seq(modal): 'close'
+    else: 'workspace'
+
+defn preview(title body prompt plain width height scroll wrap dialog):
+  if session-link?(body):
+    then:
+      lines =: clojure::string/split(wrap(body max(10 (width - 4))) /\n/ -1)
+      page =: max(1 (height - 4))
+      start =: min(max(0 scroll) max(0 (count(lines) - page)))
+      end =: min(count(lines) (start + page))
+      visible =: clojure::string/join("\n" subvec(lines start end))
+      hint =: 'Up/Down: scroll  Esc: close'
+      vector: str(title "\n\n" visible "\n" hint) start
+    else:
+      text =: if(plain body wrap(body max(10 (width - 8))))
+      text :if seq(prompt) =: str(prompt "\n\n" text)
+      vector: dialog(title text) scroll
+
+# Only the text before the last Close control counts toward its column.
+defn on-close?(line x columns):
+  parts =: clojure::string/split(line /\[Close\]/ -1)
+  when count(parts) > 1:
+    start =: columns(clojure::string/join('[Close]' butlast(parts)))
+    and: (x >= start) (x < (start + 7))
+
+defn dismiss-preview?(lines width x y columns):
+  bounds =:
+    reduce-kv _ [width 0 count(lines) -1] lines:
+      fn(bounds row line):
+        if clojure::string/blank?(line):
+          then: bounds
+          else:
+            left right top bottom =: bounds
+            start =: count(re-find(/^[ ]+/ line))
+            end =: columns(clojure::string/replace(line /[ ]+\z/ ''))
+            vector: min(left start) max(right end) min(top row) max(bottom row)
+  left right top bottom =: bounds
+  outside =: (x < left) || (x >= right) || (y < top) || (y > bottom)
+  or: outside boolean(on-close?(lines.$y x columns))
+
+defn transfer-window(w h width height-limit n scroll confirm):
+  height =: min(height-limit (n + 2))
+  visible =: max(1 (height - 2))
+  limit =: max(0 (n - visible))
+  start =: if(confirm 0 max(0 min(scroll limit)))
+  x =: (w - width) // 2
+  y =: (h - height) // 2
+  rect =: :[x y width height]
+  vector: rect start min(n (start + visible)) limit
+
+defn transfer-pointer(wheel step left inside x y start end limit confirm):
+  cond:
+    wheel && inside && not(confirm):
+      next =: max(0 min(limit (start + step)))
+      =>: :['scroll' next]
+    not(left): nil
+    not(inside): :['close']
+    else:
+      when (y >= 1) && (y <= (end - start)):
+        index =: start + dec(y)
+        column =: x - 3
+        =>: :['row' index column]

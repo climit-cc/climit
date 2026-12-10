@@ -9,7 +9,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/climit-cc/climit/internal/ys"
 	"github.com/climit-cc/climit/textarea"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 // SessionDocument contains the live state shared by terminal and browser sessions.
@@ -95,65 +97,36 @@ func NewSessionApplication[S, O any](d *Definition, input *textarea.Model, state
 
 func (s *SessionApplication[S, O]) document() *SessionDocument[O] { return s.adapter.Document(s.state) }
 
+var reorderSession = ys.Function("climit.lifecycle", "reorder")
+var updateSessionOutputs = ys.Function("climit.lifecycle", "update-outputs")
+
 // changePanes maps new slots to their previous outputs. Generations belong
 // to slots so a late result cannot overwrite the replacement configuration.
 func (s *SessionApplication[S, O]) changePanes(key string) Command {
 	d := s.document()
-	n, active := d.Count, s.Active
-	order := make([]int, n)
-	for i := range order {
-		order[i] = i
-	}
-	focus := active
-	switch key {
-	case "<", ">":
-		if n < 2 {
-			return nil
-		}
-		focus = (active + 1) % n
-		if key == "<" {
-			focus = (active + n - 1) % n
-		}
-		order[focus], order[active] = order[active], order[focus]
-	case "+":
-		if n >= s.Definition.MaxOutputs {
-			return nil
-		}
-		focus = active + 1
-		order = slices.Insert(order, focus, active)
-	case "X":
-		if n < 2 {
-			return nil
-		}
-		order = slices.Delete(order, active, active+1)
-		focus = min(active, len(order)-1)
-	default:
+	n := d.Count
+	focus, order := paneChange(key, n, s.Active, s.Definition.MaxOutputs)
+	if order == nil {
 		return nil
 	}
 	old := maps.Clone(d.Outputs)
 	oldPanes := slices.Clone(s.Panes)
-	var runs []int
-	for i := 0; i < max(n, len(order)); i++ {
-		if i < len(order) && order[i] == i {
-			continue
-		}
+	clearSlot := ys.IndexAction(func(i int) {
 		p := &s.Panes[i]
 		p.Stop()
 		p.SelectedControl = 0
 		p.View.SetYOffset(0)
 		p.SetContent("")
 		p.Status = ""
-		if i >= len(order) {
-			delete(d.Outputs, i+1)
-			continue
-		}
-		src := order[i]
+	})
+	replace := lang.NewFnFunc3(func(slot, source, duplicate any) any {
+		i, src := ys.Int(slot), ys.Int(source)
 		o := old[src+1]
-		copying := key == "+" && i == focus
-		if copying {
+		if duplicate.(bool) {
 			o = s.adapter.CloneSettings(o)
 		}
 		d.Outputs[i+1] = o
+		p := &s.Panes[i]
 		p.SetContent(oldPanes[src].Raw)
 		p.Status = oldPanes[src].Status
 		if last := oldPanes[src].displayed; last != nil {
@@ -161,20 +134,21 @@ func (s *SessionApplication[S, O]) changePanes(key string) Command {
 			run.slot = i
 			p.displayed = &run
 		}
-		if p.Status == "Running" || copying && s.Settings.Live {
-			runs = append(runs, i)
+		return p.Status
+	})
+	finish := lang.NewFnFunc2(func(count, active any) any {
+		d.Count = ys.Int(count)
+		s.SetFocus(Focus{"output", ys.Int(active)})
+		s.SyncSession()
+		if err := s.saveSettings(); err != nil {
+			s.Status = err.Error()
 		}
-	}
-	d.Count = len(order)
-	s.SetFocus(Focus{"output", focus})
-	s.SyncSession()
-	if err := s.saveSettings(); err != nil {
-		s.Status = err.Error()
-	}
+		return nil
+	})
 	var cmds []Command
-	for _, i := range runs {
-		cmds = append(cmds, s.RunPane(i))
-	}
+	reorderSession(ys.Ints(order), n, key, focus, s.Settings.Live, lang.NewVector(
+		clearSlot, ys.IndexAction(func(number int) { delete(d.Outputs, number) }),
+		replace, finish, ys.IndexAction(func(i int) { cmds = append(cmds, s.RunPane(i)) })))
 	return Batch(cmds...)
 }
 
@@ -211,10 +185,22 @@ func (s *SessionApplication[S, O]) reload(data []byte) Command {
 	})
 }
 
+var sessionFormatLimit = ys.Function("climit.lifecycle", "format-limit")
+var restoreOutputs = ys.Function("climit.lifecycle", "restore")
+var resizeOutputs = ys.Function("climit.lifecycle", "resize")
+var startupOverrides = ys.Function("climit.lifecycle", "start-overrides")
+
+func formatLimitError(formats []string, limit int) error {
+	if message := sessionFormatLimit(ys.Strings(formats), limit); message != nil {
+		return errors.New(message.(string))
+	}
+	return nil
+}
+
 // RestoreSession applies startup overrides after loading the selected document.
 func (s *SessionApplication[S, O]) RestoreSession(path string, homeTemplate, example bool, formats []string) error {
-	if len(formats) > len(s.Panes) {
-		return fmt.Errorf("TUI accepts at most %d output format flags", len(s.Panes))
+	if err := formatLimitError(formats, len(s.Panes)); err != nil {
+		return err
 	}
 	var err error
 	if s.adapter.Decode != nil {
@@ -228,29 +214,28 @@ func (s *SessionApplication[S, O]) RestoreSession(path string, homeTemplate, exa
 		})
 	}
 	d := s.document()
-	if len(formats) > 0 {
-		d.Count = len(formats)
-		for i := range s.Panes {
-			if i >= len(formats) {
-				delete(d.Outputs, i+1)
-				continue
-			}
-			o, ok := d.Outputs[i+1]
-			if !ok {
-				o = s.adapter.DefaultOutput()
-			}
-			*s.adapter.Format(&o) = formats[i]
-			*s.adapter.Text(&o) = nil
-			d.Outputs[i+1] = o
+	setFormat := lang.NewFnFunc2(func(number, format any) any {
+		i := ys.Int(number)
+		o, ok := d.Outputs[i]
+		if !ok {
+			o = s.adapter.DefaultOutput()
 		}
-	}
-	if example {
+		*s.adapter.Format(&o) = format.(string)
+		*s.adapter.Text(&o) = nil
+		d.Outputs[i] = o
+		return nil
+	})
+	resetExample := lang.NewFnFunc0(func() any {
 		s.Input.SetValue(s.Definition.Input)
 		for i, o := range d.Outputs {
 			*s.adapter.Text(&o) = nil
 			d.Outputs[i] = o
 		}
-	}
+		return nil
+	})
+	restoreOutputs(ys.Strings(formats), len(s.Panes), example, lang.NewVector(
+		ys.IndexAction(func(n int) { d.Count = n }), setFormat,
+		ys.IndexAction(func(i int) { delete(d.Outputs, i) }), resetExample))
 	d.Input = s.Input.Value()
 	s.SyncSession()
 	for i := range d.Count {
@@ -264,14 +249,14 @@ func (s *SessionApplication[S, O]) RestoreSession(path string, homeTemplate, exa
 
 func (s *SessionApplication[S, O]) ResizeOutputs(old int) {
 	d := s.document()
-	for i := old + 1; i <= d.Count; i++ {
-		o := s.adapter.CloneSettings(d.Outputs[old])
+	duplicate := lang.NewFnFunc2(func(source, dest any) any {
+		o := s.adapter.CloneSettings(d.Outputs[ys.Int(source)])
 		*s.adapter.Text(&o) = nil
-		d.Outputs[i] = o
-	}
-	for i := d.Count + 1; i <= len(s.Panes); i++ {
-		delete(d.Outputs, i)
-	}
+		d.Outputs[ys.Int(dest)] = o
+		return nil
+	})
+	resizeOutputs(old, d.Count, len(s.Panes), duplicate,
+		ys.IndexAction(func(i int) { delete(d.Outputs, i) }))
 	s.SyncSession()
 }
 
@@ -308,26 +293,31 @@ func (s *SessionApplication[S, O]) ResetOutput() Command {
 func (s *SessionApplication[S, O]) UpdateOutputs(slots []int, update func(O) (O, error)) (Command, error) {
 	doc := s.document()
 	next := maps.Clone(doc.Outputs)
-	for _, slot := range slots {
-		if slot < 0 || slot >= doc.Count {
-			return nil, errors.New("destination output was removed")
-		}
-		o, err := update(s.adapter.CloneSettings(next[slot+1]))
+	prepare := lang.NewFnFunc1(func(number any) any {
+		i := ys.Int(number)
+		o, err := update(s.adapter.CloneSettings(next[i]))
 		if err != nil {
-			return nil, fmt.Errorf("OUTPUT-%d: %w", slot+1, err)
+			return fmt.Errorf("OUTPUT-%d: %w", i, err)
 		}
-		next[slot+1] = o
-	}
-	before := doc.Outputs
-	doc.Outputs = next
-	if err := s.SaveSession(); err != nil {
-		doc.Outputs = before
-		return nil, err
-	}
-	s.SyncSession()
+		next[i] = o
+		return nil
+	})
+	commit := lang.NewFnFunc0(func() any {
+		before := doc.Outputs
+		doc.Outputs = next
+		if err := s.SaveSession(); err != nil {
+			doc.Outputs = before
+			return err
+		}
+		s.SyncSession()
+		return nil
+	})
 	var cmds []Command
-	for _, slot := range slots {
-		cmds = append(cmds, s.RunPane(slot))
+	result := updateSessionOutputs(ys.Ints(slots), doc.Count, prepare,
+		lang.NewFnFunc0(func() any { return errors.New("destination output was removed") }),
+		commit, ys.IndexAction(func(i int) { cmds = append(cmds, s.RunPane(i)) }))
+	if result != nil {
+		return nil, result.(error)
 	}
 	return Batch(cmds...), nil
 }
@@ -337,8 +327,8 @@ func (s *SessionApplication[S, O]) UpdateOutputs(slots []int, update func(O) (O,
 func StartSession[S, O any](d *Definition, args, formats []string, example bool,
 	open func(*textarea.Model) (*SessionApplication[S, O], error), parse func([]string) (O, error),
 ) error {
-	if len(formats) > d.MaxOutputs {
-		return fmt.Errorf("TUI accepts at most %d output format flags", d.MaxOutputs)
+	if err := formatLimitError(formats, d.MaxOutputs); err != nil {
+		return err
 	}
 	flags, operand, err := d.SplitInputArgs(args)
 	if err != nil {
@@ -356,18 +346,20 @@ func StartSession[S, O any](d *Definition, args, formats []string, example bool,
 	if external && !example {
 		input.SetValue(text)
 	}
-	if len(flags) > 0 && s.Invalid == "" {
-		for i := range max(1, len(formats)) {
-			o, err := parse(flags)
-			if err != nil {
-				return err
-			}
-			if len(formats) > 0 {
-				*s.adapter.Format(&o) = formats[i]
-			}
-			s.document().Outputs[i+1] = o
+	applyOutput := lang.NewFnFunc2(func(number, format any) any {
+		o, err := parse(flags)
+		if err != nil {
+			return err
 		}
-		s.SyncSession()
+		if format != nil {
+			*s.adapter.Format(&o) = format.(string)
+		}
+		s.document().Outputs[ys.Int(number)] = o
+		return nil
+	})
+	if result := startupOverrides(ys.Strings(flags), ys.Strings(formats), s.Invalid != "",
+		applyOutput, lang.NewFnFunc0(func() any { s.SyncSession(); return nil })); result != nil {
+		return result.(error)
 	}
 	return RunTerminal(s.Workspace)
 }

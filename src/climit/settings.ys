@@ -1,0 +1,89 @@
+!ys-0
+
+defn default-choice(v):
+  if v == '':
+    then: 'default'
+    else: "default ($v)"
+
+defn inherited-choices(choices inherited):
+  labels =: :[default-choice(inherited)]
+  explicit =: (inherited != 'default') && some(\(_ == inherited) choices)
+  labels :if explicit =: conj(labels inherited)
+  into: labels remove(\((_ == 'default') || (_ == inherited)) choices)
+
+defn field-default(rules values):
+  found =:
+    some _ rules:
+      fn(rule):
+        others key equals value =: rule
+        matches =:
+          if some?(others):
+            then: some(\(not(contains?(others _))) keys(values))
+            else: nil?(key) || (contains?(values key) && (values.$key == equals))
+        when matches:
+          vector: value
+  if found:
+    then: first(found)
+    else: 'default'
+
+defn visible(absent conditions present value-for):
+  and:
+    not-any?: present absent
+    every? _ conditions:
+      fn(pair):
+        key want =: pair
+        =>: value-for(key) == want
+
+defn next-toggle(value):
+  cond:
+    (value == nil) || (value == ''): true
+    value == true: false
+    value == false: nil
+    else: true
+
+defn plugin-names(registry configured):
+  sort: distinct(concat(map(first registry) remove(\(_ == 'import') configured)))
+
+defn plugin-panel(registry configured exists? disabled? edit-disabled selected-for fields-for):
+  mapcat _ plugin-names(registry configured):
+    fn(api):
+      present =: exists?(api)
+      disabled =: disabled?(api)
+      mark =: if((present && not(disabled)) '[+]' '[-]')
+      state =: :[str(mark ' ' api) api 'state' [] 0]
+      if not(present) || (disabled && not(some(\(_ == api) edit-disabled))):
+        then: :[state]
+        else:
+          impls =: filter(\(first(_) == api) registry)
+          choices =: mapv(second impls)
+          inherited =: last(map(second filter(last impls)))
+          choices =: into([default-choice(or(inherited ''))] choices)
+          selected =: selected-for(api)
+          text =: if((selected == 'default') '' str(' ' selected))
+          label =: str('  Implementation:' text ' ▾')
+          rows =: :[state]
+          rows :if ((count(choices) > 2) && not(disabled)) =:
+            conj: rows [label api 'implementation' choices or(first(keep-indexed(\(when((_2 == selected) _1)) choices)) 0)]
+          if (selected == 'default') || (selected == api):
+            then: into(rows fields-for(api))
+            else: rows
+
+defn field-edit(kind choices null-label text number invalid-choice):
+  cond:
+    kind == 'mapping-choice':
+      if (text == 'default') || some(\(_ == text) rest(choices)):
+        then: :['choice' text]
+        else: :['error' invalid-choice]
+    (text == '') || (text == 'default'): :['remove' nil]
+    seq(null-label) && (null-label == text): :['set' nil]
+    kind == 'integer':
+      cond:
+        some?(number): :['set' number]
+        seq(null-label): :['error' str('enter an integer, default, or ' null-label)]
+        else: :['error' 'enter an integer or default']
+    kind == 'boolean':
+      case text:
+        'true': :['set' true]
+        'false': :['set' false]
+        else: :['error' 'expected true or false']
+    else: :['set' text]

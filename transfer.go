@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/climit-cc/climit/event"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 type TransferScope uint64
@@ -115,29 +117,10 @@ func (d *TransferDialog) pack(controls []Control, indent int) []FormRow {
 
 func (d *TransferDialog) MoveFocus(delta int, across bool) Command {
 	rows := d.Rows()
-	if across && d.Field < len(rows) {
-		controls := rows[d.Field].Controls
-		for column := d.Column + delta; column >= 0 && column < len(controls); column += delta {
-			if controls[column].Activate != nil {
-				return d.FocusRow(d.Field, column, rows[d.Field])
-			}
-		}
-	}
-	for i := 1; i <= len(rows); i++ {
-		index := (d.Field + delta*i + len(rows)) % len(rows)
-		row := rows[index]
-		if row.Input != nil {
-			return d.FocusRow(index, 0, row)
-		}
-		for j := range row.Controls {
-			column := j
-			if across && delta < 0 {
-				column = len(row.Controls) - 1 - j
-			}
-			if row.Controls[column].Activate != nil {
-				return d.FocusRow(index, column, row)
-			}
-		}
+	cell := nextFormFocus(focusCells(rows), d.Field, d.Column, delta, across)
+	if cell != nil {
+		field := ys.Int(ys.Item(cell, 0))
+		return d.FocusRow(field, ys.Int(ys.Item(cell, 1)), rows[field])
 	}
 	return nil
 }
@@ -162,52 +145,42 @@ func (d *TransferDialog) FocusRow(index, column int, row FormRow) Command {
 	return nil
 }
 
+var transferKey = ys.Function("climit.forms", "transfer-key")
+
 func (d *TransferDialog) Handle(msg any) Command {
 	if d.Busy {
 		return nil
 	}
 	if key, ok := msg.(event.Key); ok {
-		name := key.String()
-		if name == "esc" {
+		var activate func() Command
+		var input bool
+		rows := d.Rows()
+		if d.Field >= 0 && d.Field < len(rows) {
+			row := rows[d.Field]
+			input = row.Input != nil
+			if d.Column >= 0 && d.Column < len(row.Controls) {
+				activate = row.Controls[d.Column].Activate
+			}
+		}
+		action := transferKey(key.String(), d.Confirm != "", input, activate != nil)
+		switch action {
+		case "close":
 			d.close()
 			return nil
-		}
-		if d.Confirm != "" {
-			switch name {
-			case "y":
-				return d.submit()
-			case "n":
-				d.close()
-			}
+		case "submit":
+			return d.submit()
+		case "ignore":
 			return nil
-		}
-		switch name {
-		case "tab":
+		case "next":
 			return d.MoveFocus(1, true)
-		case "shift+tab":
+		case "previous":
 			return d.MoveFocus(-1, true)
 		case "down":
 			return d.MoveFocus(1, false)
 		case "up":
 			return d.MoveFocus(-1, false)
-		case "left", "right":
-			if row := d.Rows()[d.Field]; row.Input == nil {
-				delta := 1
-				if name == "left" {
-					delta = -1
-				}
-				return d.MoveFocus(delta, true)
-			}
-		case "enter", "space":
-			row := d.Rows()[d.Field]
-			if d.Column < len(row.Controls) {
-				if activate := row.Controls[d.Column].Activate; activate != nil {
-					return activate()
-				}
-			}
-			if name == "enter" {
-				return d.MoveFocus(1, true)
-			}
+		case "activate":
+			return activate()
 		}
 	}
 	for i := range d.Sections {
@@ -234,76 +207,44 @@ func (d *TransferDialog) Rows() []FormRow {
 	}
 	rows := []FormRow{{Text: fmt.Sprintf("Copy Settings for OUTPUT-%d", d.Slot+1)}}
 	others := d.targets()
-	for operation, title := range []string{"Copy to", "Copy from", "Write to file", "Read from file"} {
-		rows = append(rows, FormRow{}, FormRow{Text: title + ":"})
+	var targets, checked, names []any
+	for _, slot := range others {
+		targets = append(targets, slot)
+		if d.Destinations[slot] {
+			checked = append(checked, slot)
+		}
+	}
+	for _, category := range d.categories {
+		names = append(names, category.Name)
+	}
+	for operation := range d.Sections {
 		section := &d.Sections[operation]
-		ready := true
-		switch operation {
-		case CopyTo:
-			selected := d.CheckedTargets()
-			ready = len(selected) != 0
-			all := ready && len(selected) == len(others)
-			targets := []Control{transferCheckbox("All", all, func() {
-				for _, slot := range others {
-					d.Destinations[slot] = !all
-				}
-			})}
-			if len(others) == 0 {
-				targets[0].Activate = nil
+		var chosen []any
+		for i, category := range d.categories {
+			if section.Scope&category.Scope != 0 {
+				chosen = append(chosen, i)
 			}
-			for _, slot := range others {
-				label := fmt.Sprintf("OUTPUT-%d", slot+1)
-				targets = append(targets, transferCheckbox(label, d.Destinations[slot], func() {
-					d.Destinations[slot] = !d.Destinations[slot]
-				}))
-			}
-			rows = append(rows, d.pack(targets, 0)...)
-		case CopyFrom:
-			ready = len(others) != 0
-			var sources []Control
-			for _, slot := range others {
-				marker := "( ) "
-				if slot == d.Source {
-					marker = "(*) "
-				}
-				sources = append(sources, Control{
-					Label:    fmt.Sprintf("%sOUTPUT-%d", marker, slot+1),
-					Activate: func() Command { d.Source = slot; return nil },
-				})
-			}
-			// Align the first source with Options, after the All checkbox.
-			indent := min(len("[ ] All  "), max(0, d.Width()-4-len("( ) OUTPUT-1")))
-			rows = append(rows, d.pack(sources, indent)...)
-		default:
-			if !d.workspace.Browser {
+		}
+		plan := transferControls(operation, lang.NewVector(targets...), lang.NewSet(checked...),
+			d.Source, lang.NewVector(names...), lang.NewSet(chosen...), section.Scope == d.all,
+			d.workspace.Browser, strings.TrimSpace(section.Filename.Value()) != "", d.Width())
+		for seq := lang.Seq(plan); seq != nil; seq = seq.Next() {
+			row := seq.First()
+			switch ys.Item(row, 0) {
+			case "heading":
+				rows = append(rows, FormRow{}, FormRow{Text: ys.Item(row, 1).(string)})
+			case "filename":
 				rows = append(rows, FormRow{Text: "Filename: " + section.Filename.View(), Input: &section.Filename})
-				ready = strings.TrimSpace(section.Filename.Value()) != ""
+			case "button":
+				rows = append(rows, FormRow{Controls: []Control{d.transferControl(operation, ys.Item(row, 1))}})
+			case "controls":
+				var controls []Control
+				for items := lang.Seq(ys.Item(row, 2)); items != nil; items = items.Next() {
+					controls = append(controls, d.transferControl(operation, items.First()))
+				}
+				rows = append(rows, d.pack(controls, ys.Int(ys.Item(row, 1)))...)
 			}
 		}
-		categories := []Control{transferCheckbox("All", section.Scope == d.all, func() {
-			if section.Scope == d.all {
-				section.Scope = 0
-			} else {
-				section.Scope = d.all
-			}
-		})}
-		for _, category := range d.categories {
-			control := transferCheckbox(category.Name, section.Scope&category.Scope != 0, func() {
-				section.Scope ^= category.Scope
-			})
-			control.Padding = max(0, len("OUTPUT-1")-len(category.Name))
-			categories = append(categories, control)
-		}
-		rows = append(rows, d.pack(categories, 0)...)
-		button := []string{"[Copy]", "[Copy]", "[Write]", "[Read]"}[operation]
-		var activate func() Command
-		if ready && section.Scope != 0 {
-			activate = func() Command {
-				d.Action, d.Scope = operation, section.Scope
-				return d.submit()
-			}
-		}
-		rows = append(rows, transferButton(button, activate))
 	}
 	if d.Error != "" {
 		// Keep the error near the control that triggered it, even in a short vied.
@@ -317,15 +258,43 @@ func transferButton(label string, activate func() Command) FormRow {
 	return FormRow{Controls: []Control{{Label: label, Activate: activate}}}
 }
 
-func transferCheckbox(label string, checked bool, toggle func()) Control {
-	mark := "[ ] "
-	if checked {
-		mark = "[x] "
+var transferControls = ys.Function("climit.forms", "transfer-controls")
+
+func (d *TransferDialog) transferControl(operation int, spec any) Control {
+	control := Control{Label: ys.Item(spec, 0).(string), Padding: ys.Int(ys.Item(spec, 3))}
+	if !ys.Item(spec, 4).(bool) {
+		return control
 	}
-	return Control{Label: mark + label, Activate: func() Command {
-		toggle()
+	section := &d.Sections[operation]
+	action := ys.Item(spec, 1).(string)
+	control.Activate = func() Command {
+		index := ys.Item(spec, 2)
+		switch action {
+		case "targets":
+			all := len(d.CheckedTargets()) == len(d.targets())
+			for _, slot := range d.targets() {
+				d.Destinations[slot] = !all
+			}
+		case "target":
+			slot := ys.Int(index)
+			d.Destinations[slot] = !d.Destinations[slot]
+		case "source":
+			d.Source = ys.Int(index)
+		case "categories":
+			if section.Scope == d.all {
+				section.Scope = 0
+			} else {
+				section.Scope = d.all
+			}
+		case "category":
+			section.Scope ^= d.categories[ys.Int(index)].Scope
+		case "submit":
+			d.Action, d.Scope = operation, section.Scope
+			return d.submit()
+		}
 		return nil
-	}}
+	}
+	return control
 }
 
 func (d *TransferDialog) Width() int {
@@ -336,62 +305,64 @@ func (d *TransferDialog) maxHeight() int {
 	return max(1, d.workspace.Height-2)
 }
 
-// geometry is shared by rendering and pointer hit testing.
-func (d *TransferDialog) geometry() (Rect, []FormRow, int) {
+var transferWindow = ys.Function("climit.dialogs", "transfer-window")
+var transferPointer = ys.Function("climit.dialogs", "transfer-pointer")
+
+type transferViewport struct {
+	Rect
+	rows              []FormRow
+	start, end, limit int
+}
+
+func (d *TransferDialog) viewport() transferViewport {
 	rows := d.Rows()
-	width := d.Width()
-	height := min(d.maxHeight(), len(rows)+2)
-	visible := max(1, height-2)
-	offset := min(max(0, d.Scroll), max(0, len(rows)-visible))
-	if d.Confirm != "" {
-		offset = 0
-	}
-	return Rect{(d.workspace.Width - width) / 2, (d.workspace.Height - height) / 2, width, height},
-		rows[offset:min(len(rows), offset+visible)], offset
+	window := transferWindow(d.workspace.Width, d.workspace.Height, d.Width(),
+		d.maxHeight(), len(rows), d.Scroll, d.Confirm != "")
+	return transferViewport{layoutRect(ys.Item(window, 0)), rows,
+		ys.Int(ys.Item(window, 1)), ys.Int(ys.Item(window, 2)), ys.Int(ys.Item(window, 3))}
 }
 
 func (d *TransferDialog) View() (Rect, string) {
-	r, rows, offset := d.geometry()
+	v := d.viewport()
 	focus := -1
 	if d.Confirm == "" {
-		focus = d.Field - offset
+		focus = d.Field - v.start
 	}
-	return r, FormView(rows, r.W, focus, d.Column)
+	return v.Rect, FormView(v.rows[v.start:v.end], v.W, focus, d.Column)
 }
 
-func (d *TransferDialog) Mouse(pointer event.Pointer) Command {
+func (d *TransferDialog) Mouse(p event.Pointer) Command {
 	if d.Busy {
 		return nil
 	}
-	r, rows, offset := d.geometry()
-	if wheel := pointer; wheel.Kind == event.Wheel && r.Contains(wheel.X, wheel.Y) && d.Confirm == "" {
-		switch wheel.Button {
-		case event.WheelDown:
-			d.Scroll = min(offset+3, max(0, len(d.Rows())-len(rows)))
-		case event.WheelUp:
-			d.Scroll = max(0, offset-3)
+	v := d.viewport()
+	step := 0
+	switch p.Button {
+	case event.WheelDown:
+		step = 3
+	case event.WheelUp:
+		step = -3
+	}
+	target := transferPointer(p.Kind == event.Wheel && step != 0, step,
+		p.Kind == event.Press && p.Button == event.Left, v.Contains(p.X, p.Y),
+		p.X-v.X, p.Y-v.Y, v.start, v.end, v.limit, d.Confirm != "")
+	if target != nil {
+		switch ys.Item(target, 0) {
+		case "scroll":
+			d.Scroll = ys.Int(ys.Item(target, 1))
+		case "close":
+			d.close()
+		case "row":
+			index := ys.Int(ys.Item(target, 1))
+			row := v.rows[index]
+			if row.Input != nil {
+				return d.FocusRow(index, 0, row)
+			}
+			if column := row.ControlAt(ys.Int(ys.Item(target, 2))); column >= 0 {
+				d.FocusRow(index, column, row)
+				return row.Controls[column].Activate()
+			}
 		}
-		return nil
-	}
-	click, ok := pointer, pointer.Kind == event.Press
-	if !ok || click.Button != event.Left {
-		return nil
-	}
-	if !r.Contains(click.X, click.Y) {
-		d.close()
-		return nil
-	}
-	i := click.Y - r.Y - 1
-	if i < 0 || i >= len(rows) {
-		return nil
-	}
-	row := rows[i]
-	if row.Input != nil {
-		return d.FocusRow(offset+i, 0, row)
-	}
-	if column := row.ControlAt(click.X - r.X - 3); column >= 0 {
-		d.FocusRow(offset+i, column, row)
-		return row.Controls[column].Activate()
 	}
 	return nil
 }

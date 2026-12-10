@@ -1,0 +1,104 @@
+!ys-0
+
+defn control-at(controls indent column):
+  loop i 0, x indent:
+    if i >= count(controls):
+      then: -1
+      else:
+        width padding active =: controls.$i
+        if active && (x <= column) && (column < (x + width)):
+          then: i
+          else:
+            recur: inc(i), (x + width + padding + 2)
+
+# Return exclusive end indices so Go keeps the original callback slices.
+defn row-ends(controls width):
+  loop i 0, used 0, start 0, ends []:
+    if i >= count(controls):
+      then: if((i > start) conj(ends i) ends)
+      else:
+        size padding =: controls.$i
+        wrap =: (i > start) && ((used + 2 + size) > width)
+        base =: if((wrap || (i == start)) 0 (used + 2))
+        recur: inc(i), (base + size + padding),
+          if(wrap i start), if(wrap conj(ends i) ends)
+
+defn next-focus(rows field col delta across):
+  n =: count(rows)
+  cells =: get(rows field)
+  in-row =:
+    when across:
+      first: filter(\(get(cells _)) range((col + delta) if((delta > 0) count(cells) -1) delta))
+  if some?(in-row):
+    then: :[field in-row]
+    else:
+      some _ range(1 inc(n)):
+        fn(step):
+          i =: mod((field + (delta * step)) n)
+          cells =: rows.$i
+          order =: range(count(cells))
+          order :if (across && (delta < 0)) =: reverse(order)
+          j =: first(filter(\(get(cells _)) order))
+          when some?(j):
+            vector: i j
+
+defn transfer-key(key confirm input active):
+  cond:
+    key == 'esc': 'close'
+    confirm:
+      case key:
+        'y': 'submit'
+        'n': 'close'
+        else: 'ignore'
+    else:
+      case key:
+        'tab': 'next'
+        'shift+tab': 'previous'
+        'down': 'down'
+        'up': 'up'
+        'left': if(input 'edit' 'previous')
+        'right': if(input 'edit' 'next')
+        'enter': if(active 'activate' 'next')
+        'space': if(active 'activate' 'edit')
+        else: 'edit'
+
+def headings: :['Copy to:' 'Copy from:' 'Write to file:' 'Read from file:']
+def buttons: :['[Copy]' '[Copy]' '[Write]' '[Read]']
+
+defn check-label(name checked):
+  str: if(checked '[x] ' '[ ] ') name
+
+defn transfer-controls(section targets checked source names chosen all? browser file? width):
+  all-targets? =: seq(targets) && every?(checked targets)
+  rows =:
+    case section:
+      0:
+        all =: :[check-label('All' all-targets?) 'targets' nil 0 boolean(seq(targets))]
+        entries =:
+          mapv _ targets:
+            fn(slot):
+              label =: check-label(str('OUTPUT-' inc(slot)) checked(slot))
+              vector: label 'target' slot 0 true
+        =>: :[['controls' 0 into([all] entries)]]
+      1:
+        entries =:
+          mapv _ targets:
+            fn(slot):
+              mark =: if((slot == source) '(*) ' '( ) ')
+              label =: str(mark 'OUTPUT-' inc(slot))
+              vector: label 'source' slot 0 true
+        =>: :[['controls' min(9 max(0 (width - 16))) entries]]
+      else: if(browser [] [['filename']])
+  categories =:
+    map-indexed _ names:
+      fn(index name):
+        label =: check-label(name chosen(index))
+        vector: label 'category' index max(0 (8 - count(name))) true
+  all =: :[check-label('All' all?) 'categories' nil 0 true]
+  ready =:
+    case section:
+      0: seq(checked)
+      1: seq(targets)
+      else: browser || file?
+  submit =: :[buttons.$section 'submit' nil 0 boolean(ready && seq(chosen))]
+  =>: into([['heading' headings.$section]] conj(rows ['controls' 0 into([all] categories)] ['button' submit]))

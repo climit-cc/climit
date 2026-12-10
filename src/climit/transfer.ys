@@ -1,0 +1,37 @@
+!ys-0
+
+# An absent option in the source clears that option in the destination.
+defn snapshot(selected fields plugins):
+  reduce _ {} selected:
+    fn(out key):
+      value =: if((key == 'plugins') plugins fields.$key)
+      put: out key value
+
+defn unknown-option(selected known keys):
+  when selected != ['plugins']:
+    first: remove(set(known) keys)
+
+defn missing-plugins?(selected keys):
+  multi =: count(selected) > 1
+  and: multi contains?(set(selected) 'plugins') not(contains?(keys 'plugins'))
+
+defn missing-options?(selected keys plugins?):
+  options =: remove(\(_ == 'plugins') selected)
+  and: plugins? (count(selected) > 1) not-any?(keys options)
+
+defn copy-fields(fields selected source):
+  reduce _ fields selected:
+    fn(out key):
+      value =: source.$key
+      cond:
+        key == 'plugins': out
+        nil?(value) || (value == ''): out.del(key)
+        else: out.put(key value)
+
+# Older plugin files stored each API at the root of the document.
+defn merge-settings(old fresh selected known plugin-apis native-map):
+  shared =: some(set(known) keys(old))
+  legacy =: if(shared {} select-keys(old plugin-apis()))
+  old :if seq(legacy) =:
+    put: reduce(del old keys(legacy)) 'plugins' native-map(legacy)
+  merge: reduce(del old selected) fresh

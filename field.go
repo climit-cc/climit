@@ -6,8 +6,9 @@ package climit
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
+
+	"github.com/climit-cc/climit/internal/ys"
 )
 
 // PluginField returns the editing and storage rules for one plugin option.
@@ -43,12 +44,26 @@ func (f Field) Text(values map[string]any) string {
 	return fmt.Sprint(v)
 }
 
+var editPluginField = ys.Function("climit.settings", "field-edit")
+
 // Set updates an option in its native form for storage and validation.
 func (f Field) Set(values map[string]any, text string) error {
-	if f.Kind == "mapping-choice" {
-		if text != "default" && !slices.Contains(f.Choices[1:], text) {
-			return fmt.Errorf("invalid %s choice %q", f.ID, text)
+	var integer any
+	var invalidChoice string
+	if f.Kind == "integer" {
+		if n, err := strconv.Atoi(text); err == nil {
+			integer = n
 		}
+	} else if f.Kind == "mapping-choice" {
+		invalidChoice = fmt.Sprintf("invalid %s choice %q", f.ID, text)
+	}
+	edit := editPluginField(f.Kind, ys.Strings(f.Choices), f.NullLabel, text, integer, invalidChoice)
+	action := ys.Item(edit, 0).(string)
+	value := ys.Item(edit, 1)
+	switch action {
+	case "error":
+		return errors.New(value.(string))
+	case "choice":
 		for _, choice := range f.Choices[1:] {
 			delete(values, choice)
 		}
@@ -56,30 +71,6 @@ func (f Field) Set(values map[string]any, text string) error {
 			values[text] = map[string]any{}
 		}
 		return nil
-	}
-	value := any(text)
-	switch {
-	case text == "" || text == "default":
-	case f.NullLabel != "" && text == f.NullLabel:
-		value = nil
-	case f.Kind == "integer":
-		n, err := strconv.Atoi(text)
-		if err != nil {
-			if f.NullLabel == "" {
-				return errors.New("enter an integer or default")
-			}
-			return fmt.Errorf("enter an integer, default, or %s", f.NullLabel)
-		}
-		value = n
-	case f.Kind == "boolean":
-		switch text {
-		case "true":
-			value = true
-		case "false":
-			value = false
-		default:
-			return errors.New("expected true or false")
-		}
 	}
 	if f.Parent != "" {
 		child, _ := values[f.Parent].(map[string]any)
@@ -89,7 +80,7 @@ func (f Field) Set(values map[string]any, text string) error {
 		}
 		values = child
 	}
-	if text == "" || text == "default" {
+	if action == "remove" {
 		delete(values, f.ID)
 	} else {
 		values[f.ID] = value

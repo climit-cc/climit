@@ -3,52 +3,34 @@
 
 package climit
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
+)
+
+var renderPreview = ys.Function("climit.dialogs", "preview")
+var previewWrap = lang.NewFnFunc2(func(text, width any) any { return Wrap(text.(string), ys.Int(width)) })
 
 func (w *Workspace) Preview(title, body, prompt string, plain bool) string {
-	if strings.HasPrefix(body, "http") && strings.Contains(body, "#session=v1.") {
-		lines := strings.Split(Wrap(body, max(10, w.Width-4)), "\n")
-		height := max(1, w.Height-4)
-		w.Scroll = min(max(0, w.Scroll), max(0, len(lines)-height))
-		return title + "\n\n" + strings.Join(lines[w.Scroll:min(len(lines), w.Scroll+height)], "\n") + "\nUp/Down: scroll  Esc: close"
-	}
-
-	if !plain {
-		body = Wrap(body, max(10, w.Width-8))
-	}
-	if prompt != "" {
-		body = prompt + "\n\n" + body
-	}
-	return Dialog(w.Width, w.Height, title, body)
+	dialog := lang.NewFnFunc2(func(title, text any) any {
+		return Dialog(w.Width, w.Height, title.(string), text.(string))
+	})
+	result := renderPreview(title, body, prompt, plain, w.Width, w.Height, w.Scroll, previewWrap, dialog)
+	w.Scroll = ys.Int(ys.Item(result, 1))
+	return ys.Item(result, 0).(string)
 }
+
+var dismissPreview = ys.Function("climit.dialogs", "dismiss-preview?")
+var displayColumns = lang.NewFnFunc1(func(text any) any { return DisplayWidth(text.(string)) })
 
 func DismissPreview(content string, width, xpos, ypos int) bool {
 	lines := strings.Split(content, "\n")
-	left, right, top, bottom := width, 0, len(lines), -1
-	for y, rendered := range lines {
-		line := PlainText(rendered)
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		x := DisplayWidth(line) - DisplayWidth(strings.TrimLeft(line, " "))
-		left = min(left, x)
-		right = max(right, DisplayWidth(strings.TrimRight(line, " ")))
-		top = min(top, y)
-		bottom = max(bottom, y)
+	for i := range lines {
+		lines[i] = PlainText(lines[i])
 	}
-	if xpos < left || xpos >= right || ypos < top || ypos > bottom {
-		return true
-	}
-	if ypos >= 0 && ypos < len(lines) {
-		line := PlainText(lines[ypos])
-		if index := strings.LastIndex(line, "[Close]"); index >= 0 {
-			x := DisplayWidth(line[:index])
-			if xpos >= x && xpos < x+7 {
-				return true
-			}
-		}
-	}
-	return false
+	return dismissPreview(ys.Strings(lines), width, xpos, ypos, displayColumns).(bool)
 }
 
 func ConfigErrorHeading(width int, message string) string {

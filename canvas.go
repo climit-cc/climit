@@ -8,6 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 // Canvas composes terminal content using display columns, including ANSI styles.
@@ -36,33 +38,28 @@ func (c *Canvas) Put(x, y int, text string) {
 
 func (c *Canvas) String() string { return strings.Join(c.rows, "\n") }
 
+var drawFrame = ys.Function("climit.view", "frame")
+var clipColumns = lang.NewFnFunc2(func(text, width any) any {
+	return Clip(text.(string), ys.Int(width), "")
+})
+
+func (c *Canvas) putCell() lang.IFn {
+	return lang.NewFnFunc3(func(x, y, text any) any {
+		c.Put(ys.Int(x), ys.Int(y), text.(string))
+		return nil
+	})
+}
+
 func (c *Canvas) Frame(r Rect, title, body string, focused, maximized bool) {
-	if r.W < 2 || r.H < 3 {
-		return
-	}
-	color := "240"
-	if focused {
-		color = "45"
-	}
-	border := lipgloss.RoundedBorder()
-	if maximized {
-		color = "214"
-		border = lipgloss.ThickBorder()
-	}
-	style := lipgloss.NewStyle().Border(border).BorderForeground(lipgloss.Color(color)).Width(r.W).Height(r.H)
-	lines := strings.Split(lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(title)+"\n"+body, "\n")
-	for i := range lines {
-		lines[i] = ansi.Truncate(lines[i], r.W-2, "")
-	}
-	if len(lines) > r.H-2 {
-		lines = lines[:r.H-2]
-	}
-	box := style.Render(strings.Join(lines, "\n"))
-	for i, line := range strings.Split(box, "\n") {
-		if i < r.H {
-			c.Put(r.X, r.Y+i, line)
+	box := lang.NewFnFunc3(func(content, color, thick any) any {
+		border := lipgloss.RoundedBorder()
+		if thick.(bool) {
+			border = lipgloss.ThickBorder()
 		}
-	}
+		return lipgloss.NewStyle().Border(border).BorderForeground(lipgloss.Color(color.(string))).
+			Width(r.W).Height(r.H).Render(content.(string))
+	})
+	drawFrame(rectVector(r), Muted(title), body, focused, maximized, clipColumns, box, c.putCell())
 }
 
 func Button(label string, focused bool) string {
@@ -73,26 +70,10 @@ func Button(label string, focused bool) string {
 	return style.Render(label)
 }
 
+var drawScrollbar = ys.Function("climit.view", "scrollbar")
+
 func Scrollbar(body string, width, height, offset, total int) string {
-	if width < 2 || height < 1 || total <= height {
-		return body
-	}
-	thumb := max(1, height*height/total)
-	offset = max(0, min(offset, total-height))
-	start := offset * (height - thumb) / (total - height)
-	lines := strings.Split(body, "\n")
-	rows := make([]string, height)
-	for i := range rows {
-		line := ""
-		if i < len(lines) {
-			line = ansi.Truncate(lines[i], width-1, "")
-		}
-		line += strings.Repeat(" ", max(0, width-1-ansi.StringWidth(line)))
-		marker, color := "│", "240"
-		if i >= start && i < start+thumb {
-			marker, color = "┃", "45"
-		}
-		rows[i] = line + lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render(marker)
-	}
-	return strings.Join(rows, "\n")
+	track := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("│")
+	thumb := lipgloss.NewStyle().Foreground(lipgloss.Color("45")).Render("┃")
+	return drawScrollbar(body, width, height, offset, total, track, thumb, fitColumns).(string)
 }

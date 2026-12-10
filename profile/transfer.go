@@ -10,6 +10,8 @@ import (
 	"slices"
 
 	tui "github.com/climit-cc/climit"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 func (a *Application) bindPlugins() {
@@ -113,6 +115,13 @@ func readFields(b []byte) (map[string]any, error) {
 	return m, err
 }
 
+var snapshotSettings = ys.Function("climit.transfer", "snapshot")
+var unknownOption = ys.Function("climit.transfer", "unknown-option")
+var missingPlugins = ys.Function("climit.transfer", "missing-plugins?")
+var missingOptions = ys.Function("climit.transfer", "missing-options?")
+var copyFields = ys.Function("climit.transfer", "copy-fields")
+var mergeSettings = ys.Function("climit.transfer", "merge-settings")
+
 func (a *Application) copySettings() tui.Command {
 	p := a.profile
 	keys := func(scope tui.TransferScope) []string {
@@ -129,42 +138,36 @@ func (a *Application) copySettings() tui.Command {
 			if t.Slot < 0 || t.Slot >= a.state.Count {
 				return nil, errors.New("source output was removed")
 			}
-			m := map[string]any{}
-			o := a.state.Outputs[t.Slot+1]
-			for _, k := range keys(t.Scope) {
-				if k == "plugins" {
-					v, err := a.resolve(t.Slot)
-					if err != nil {
-						return nil, err
-					}
-					if v == nil {
-						v = map[string]any{}
-					}
-					m[k] = v
-				} else {
-					m[k] = o.Fields[k]
+			selected := keys(t.Scope)
+			var plugins map[string]any
+			if slices.Contains(selected, "plugins") {
+				var err error
+				plugins, err = a.resolve(t.Slot)
+				if err != nil {
+					return nil, err
+				}
+				if plugins == nil {
+					plugins = map[string]any{}
 				}
 			}
-			return m, nil
+			fields := a.state.Outputs[t.Slot+1].Fields
+			return ys.NativeMap(snapshotSettings(ys.Strings(selected), ys.Map(fields), plugins)), nil
 		},
 		Apply: func(m map[string]any, targets []int, scope tui.TransferScope, base string) (tui.Command, error) {
 			selected := keys(scope)
-			if !slices.Equal(selected, []string{"plugins"}) {
-				all := keys(^tui.TransferScope(0))
-				for k := range m {
-					if !slices.Contains(all, k) {
-						return nil, fmt.Errorf("unknown option %q", k)
-					}
-				}
+			fields := ys.Map(m)
+			selection := ys.Strings(selected)
+			names := ys.Values(slices.Collect(maps.Keys(m)))
+			present := lang.NewSet(names...)
+			if k := unknownOption(selection, ys.Strings(keys(^tui.TransferScope(0))), present); k != nil {
+				return nil, fmt.Errorf("unknown option %q", k)
+			}
+			if missingPlugins(selection, present).(bool) {
+				return nil, errors.New("settings file is missing plugins")
 			}
 			var plugins map[string]any
-			for _, k := range selected {
-				if k != "plugins" {
-					continue
-				}
-				if _, ok := m[k]; !ok && len(selected) > 1 {
-					return nil, errors.New("settings file is missing plugins")
-				}
+			includePlugins := slices.Contains(selected, "plugins")
+			if includePlugins {
 				data, err := dump(m)
 				if err != nil {
 					return nil, err
@@ -181,27 +184,16 @@ func (a *Application) copySettings() tui.Command {
 					return nil, err
 				}
 			}
-			if plugins != nil && len(selected) > 1 {
-				present := false
-				for _, k := range selected {
-					if k != "plugins" {
-						if _, ok := m[k]; ok {
-							present = true
-							break
-						}
-					}
-				}
-				if !present {
-					return nil, errors.New("settings file is missing options")
-				}
+			if missingOptions(selection, present, plugins != nil).(bool) {
+				return nil, errors.New("settings file is missing options")
 			}
 			return a.UpdateOutputs(targets, func(o Output) (Output, error) {
-				for _, k := range selected {
-					if k == "plugins" {
-						o.Plugin = cloneMap(plugins)
-					} else {
-						o.Fields = o.Fields.With(k, m[k])
-					}
+				next := copyFields(ys.Map(o.Fields), selection, fields)
+				if o.Fields != nil || lang.Count(next) != 0 {
+					o.Fields = ys.NativeMap(next)
+				}
+				if includePlugins {
+					o.Plugin = cloneMap(plugins)
 				}
 				return o, p.validate(o)
 			})
@@ -211,32 +203,20 @@ func (a *Application) copySettings() tui.Command {
 			if err != nil {
 				return nil, err
 			}
-			shared := false
-			for _, k := range keys(^tui.TransferScope(0)) {
-				if _, ok := fields[k]; ok {
-					shared = true
-					break
-				}
-			}
-			if !shared && p.Registry != nil {
-				m := map[string]any{}
-				names := []string{"import"}
-				for _, r := range p.Registry() {
-					names = append(names, r.API)
-				}
-				for _, k := range names {
-					if v, ok := fields[k]; ok {
-						m[k] = v
-						delete(fields, k)
+			pluginAPIs := lang.NewFnFunc0(func() any {
+				var apis []string
+				if p.Registry != nil {
+					apis = append(apis, "import")
+					for _, entry := range p.Registry() {
+						apis = append(apis, entry.API)
 					}
 				}
-				if len(m) > 0 {
-					fields["plugins"] = m
-				}
-			}
-			p.ClearSettings(fields, scope)
-			maps.Copy(fields, fresh)
-			return dump(fields)
+				return ys.Strings(apis)
+			})
+			merged := mergeSettings(ys.Map(fields), ys.Map(fresh), ys.Strings(keys(scope)),
+				ys.Strings(keys(^tui.TransferScope(0))), pluginAPIs,
+				lang.NewFnFunc1(func(v any) any { return ys.NativeMap(v) }))
+			return dump(ys.NativeMap(merged))
 		},
 	}, func() { a.Panes[a.Active].SelectedControl = a.OutputPanel(false).FieldID("copy", 0) })
 }

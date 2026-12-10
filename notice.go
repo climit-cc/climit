@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/climit-cc/climit/internal/ys"
 )
 
 // Notice displays an expiring message. Each new message restarts the fade.
@@ -27,11 +28,14 @@ func (n Notice) tick(delay time.Duration) Command {
 	return After(delay, func(time.Time) any { return NoticeTick(n.generation) })
 }
 
+var advanceNotice = ys.Function("climit.feedback", "advance-notice")
+
 func (n *Notice) Advance(tick NoticeTick) Command {
-	if n.Text == "" || int(tick) != n.generation {
+	stage := advanceNotice(n.Text, n.generation, int(tick), n.stage)
+	if stage == nil {
 		return nil
 	}
-	n.stage++
+	n.stage = ys.Int(stage)
 	if n.stage == 4 {
 		n.Text = ""
 		return nil

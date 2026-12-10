@@ -4,11 +4,12 @@
 package climit
 
 import (
-	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 // HeaderAction identifies an action also available to keyboard navigation.
@@ -34,28 +35,21 @@ func (d Definition) HeaderActions(browser bool) []HeaderAction {
 	return actions
 }
 
-// header places each button once for both drawing and mouse hit testing.
-func (d Definition) header(browser bool, visit func(x int, label, action string)) int {
-	x := ansi.StringWidth(d.Title) + 2
+var placeHeader = ys.Function("climit.view", "header")
+var hitHeader = ys.Function("climit.view", "header-hit")
+
+func (d Definition) header(browser bool) any {
+	var items []any
 	for _, item := range d.HeaderActions(browser) {
-		label := "[" + item.Label + "]"
-		visit(x, label, item.Action)
-		x += ansi.StringWidth(label) + 2
+		items = append(items, lang.NewVector(item.Label, item.Action))
 	}
-	return x
+	return placeHeader(d.Title, lang.NewVector(items...), displayColumns)
 }
 
 func (d Definition) HeaderHit(browser bool, column int) string {
-	if column >= 0 && column < ansi.StringWidth(d.Title) {
-		return "title"
-	}
-	hit := ""
-	d.header(browser, func(x int, label, action string) {
-		if column >= x && column < x+ansi.StringWidth(label) {
-			hit = action
-		}
-	})
-	return hit
+	header := d.header(browser)
+	action, _ := hitHeader(DisplayWidth(d.Title), ys.Item(header, 1), column).(string)
+	return action
 }
 
 func (d *Definition) hasOutputOptions() bool {
@@ -64,42 +58,16 @@ func (d *Definition) hasOutputOptions() bool {
 
 const paneControls = "<>+X"
 
-func (d Definition) paneControlEnabled(key byte, count int) bool {
-	if key == '+' {
-		return count < d.MaxOutputs
-	}
-	return count > 1
-}
+var paneControlsStart = ys.Function("climit.view", "control-start")
 
 // controlStart is relative to the first cell inside the left border.
 func controlStart(width int) int {
-	return width - 3 - (2*len(paneControls) - 1)
+	return ys.Int(paneControlsStart(width, paneControls))
 }
 
 // FocusOrder lists keyboard targets in visual order. A modal sidebar captures focus.
 func (d Definition) FocusOrder(count, active int, browser, phone, sidebar, modal bool) []Focus {
-	var targets []Focus
-	if sidebar {
-		targets = append(targets, Focus{Kind: "side"})
-	}
-	if !sidebar || !modal {
-		targets = append(targets, Focus{Kind: "input"})
-		for i := range count {
-			if phone && i != active {
-				continue
-			}
-			targets = append(targets, Focus{"output", i}, Focus{"format", i})
-			if d.hasOutputOptions() {
-				targets = append(targets, Focus{"pane-config", i})
-			}
-			for j := 0; !phone && j < len(paneControls); j++ {
-				k := paneControls[j]
-				if d.paneControlEnabled(k, count) {
-					targets = append(targets, Focus{string(k), i})
-				}
-			}
-		}
-	}
+	targets := paneFocusOrder(count, active, d.MaxOutputs, phone, sidebar, modal, d.hasOutputOptions())
 	for _, action := range d.HeaderActions(browser) {
 		targets = append(targets, Focus{Kind: action.Action})
 	}
@@ -131,29 +99,14 @@ type MenuView struct {
 	Selected int
 }
 
+var hitMenu = ys.Function("climit.view", "menu-hit")
+
 func (m MenuView) Hit(x, y int) (int, bool) {
-	r := m.Rect
-	if x < r.X || x >= r.X+r.W || y <= r.Y || y >= r.Y+r.H-1 {
+	hit := hitMenu(rectVector(m.Rect), m.Selected, len(m.Choices), x, y)
+	if hit == nil {
 		return 0, false
 	}
-	i := max(0, m.Selected-r.H+3) + y - r.Y - 1
-	return i, i < len(m.Choices)
-}
-
-func (m MenuView) draw(c *Canvas) {
-	r := m.Rect
-	rows := []string{"Select:"}
-	for i := max(0, m.Selected-r.H+3); i < len(m.Choices) && len(rows) < r.H-1; i++ {
-		prefix := "  "
-		if i == m.Selected {
-			prefix = "› "
-		}
-		rows = append(rows, prefix+m.Choices[i])
-	}
-	rows = append(rows, "Enter: select  Esc: cancel")
-	for i, line := range rows {
-		c.Put(r.X, r.Y+i, MenuLine(line, r.W))
-	}
+	return ys.Int(ys.Item(hit, 0)), ys.Item(hit, 1).(bool)
 }
 
 type Overlay struct {
@@ -175,87 +128,67 @@ type WorkspaceView struct {
 	PriorityStatus                   bool
 }
 
+var renderWorkspace = ys.Function("climit.view", "render")
+
+var fitColumns = lang.NewFnFunc3(func(text, limit, width any) any {
+	label := Clip(text.(string), ys.Int(limit), "")
+	return label + strings.Repeat(" ", max(0, ys.Int(width)-DisplayWidth(label)))
+})
+
+var renderButton = lang.NewFnFunc2(func(label, focused any) any {
+	return Button(label.(string), focused.(bool))
+})
+var renderMenuLine = lang.NewFnFunc2(func(line, width any) any {
+	return MenuLine(line.(string), ys.Int(width))
+})
+
+var viewTools = lang.NewVector(
+	renderButton,
+	lang.NewFnFunc1(func(text any) any { return Muted(text.(string)) }),
+	displayColumns,
+	fitColumns,
+	previewWrap,
+)
+
+func (p PaneView) renderData() any {
+	return lang.NewVector(rectVector(p.Rect), p.Body, p.Format, p.Offset, p.Lines)
+}
+
 func (w WorkspaceView) Render() string {
 	c := NewCanvas(w.Width, w.Height)
-	c.Put(0, 0, Title(w.Definition.Title))
-	noticeX := w.Definition.header(w.Browser, func(x int, label, action string) {
-		c.Put(x, 0, Button(label, w.Focus.Kind == action))
-	})
-	headerWidth := w.Width
-	if !w.Browser && headerWidth > 0 {
-		headerWidth--
-		c.Put(headerWidth, 0, Button("X", w.Focus.Kind == "quit"))
-	}
-	headerNotice := w.Notice.Text != "" && noticeX+ansi.StringWidth(w.Notice.Text) <= headerWidth
-	if headerNotice {
-		c.Put(noticeX, 0, w.Notice.View())
-	}
-	pane := func(p PaneView, title string, focused bool) {
-		c.Frame(p.Rect, title, Scrollbar(p.Body, p.Rect.W-2, p.Rect.H-3, p.Offset, p.Lines), focused, w.Maximized)
-	}
-	pane(w.Input, "INPUT  "+Button("[Clear]", false), w.Focus.Kind == "input")
-	for i, p := range w.Outputs {
-		name := fmt.Sprintf("OUTPUT-%d", i+1)
-		if w.Phone {
-			name = Button("["+name+" ▾]", w.Focus == (Focus{"output", i}))
-		}
-		title := name + " " + Button("["+p.Format+" ▾]", w.Focus == (Focus{"format", i}))
-		if w.Definition.hasOutputOptions() {
-			title += " " + Button("[Options]", w.Focus == (Focus{"pane-config", i}))
-		}
-		if start := controlStart(p.Rect.W); !w.Phone && start >= 0 {
-			title = ansi.Truncate(title, max(0, start-1), "")
-			title += strings.Repeat(" ", start-ansi.StringWidth(title))
-			for j := range len(paneControls) {
-				k := paneControls[j]
-				if j > 0 {
-					title += " "
-				}
-				if w.Definition.paneControlEnabled(k, len(w.Outputs)) {
-					title += Button(string(k), w.Focus == (Focus{string(k), i}))
-				} else {
-					title += Muted(string(k))
-				}
-			}
-		}
-		pane(p, title, w.Active == i && w.Focus.Kind != "input" && w.Focus.Kind != "side")
-	}
+	paint := lang.NewVector(
+		c.putCell(),
+		lang.NewFnFunc3(func(p, title, focused any) any {
+			r := layoutRect(ys.Item(p, 0))
+			body := Scrollbar(ys.Item(p, 1).(string), r.W-2, r.H-3, ys.Int(ys.Item(p, 3)), ys.Int(ys.Item(p, 4)))
+			c.Frame(r, title.(string), body, focused.(bool), w.Maximized)
+			return nil
+		}),
+		renderMenuLine,
+	)
+	var side, menu, overlay any
 	if s := w.Side; s.Rect.W > 0 && s.Scroll != nil {
-		rows := s.Rows
-		h := max(1, s.Rect.H-3)
-		scroll := *s.Scroll
-		title := "OPTIONS"
-		switch s.Kind {
-		case "help":
-			title = "HELP"
-			rows = strings.Split(Wrap(strings.Join(rows, "\n"), max(1, s.Rect.W-3)), "\n")
-		case "output":
-			title = fmt.Sprintf("OPTIONS OUTPUT-%d", w.Active+1)
-		}
-		if s.Kind != "help" && !s.Manual {
-			scroll = max(s.Selected-h+1, min(s.Selected, scroll))
-		}
-		scroll = max(0, min(scroll, len(rows)-h))
-		*s.Scroll = scroll
-		title = ansi.Truncate(title, max(0, s.Rect.W-10), "")
-		title += strings.Repeat(" ", max(0, s.Rect.W-9-ansi.StringWidth(title))) + Button("[Close]", false)
-		pane(PaneView{Rect: s.Rect, Body: strings.Join(rows[scroll:min(len(rows), scroll+h)], "\n"), Offset: scroll, Lines: len(rows)}, title, w.Focus.Kind == "side")
+		side = lang.NewVector(rectVector(s.Rect), s.Kind, ys.Strings(s.Rows), s.Selected, *s.Scroll, s.Manual)
 	}
-	status := StatusText(w.Status)
-	if w.Notice.Text != "" && !headerNotice && !w.PriorityStatus {
-		status = w.Notice.View()
+	if m := w.Menu; m != nil {
+		menu = lang.NewVector(rectVector(m.Rect), ys.Strings(m.Choices), m.Selected)
 	}
-	c.Put(0, w.Height-2, status)
-	if !w.Phone {
-		c.Put(0, w.Height-1, Muted(w.Hint))
+	if o := w.Overlay; o != nil {
+		overlay = lang.NewVector(rectVector(o.Rect), o.Body)
 	}
-	if w.Menu != nil {
-		w.Menu.draw(c)
+	outputs := make([]any, len(w.Outputs))
+	for i, p := range w.Outputs {
+		outputs[i] = p.renderData()
 	}
-	if w.Overlay != nil {
-		for i, line := range strings.Split(w.Overlay.Body, "\n") {
-			c.Put(w.Overlay.Rect.X, w.Overlay.Rect.Y+i, line)
-		}
+	screen := lang.NewVector(w.Width, w.Height, w.Active, lang.NewVector(w.Focus.Kind, w.Focus.Slot),
+		w.Phone, w.Browser, w.Definition.hasOutputOptions(), paneControls,
+		enabledPaneControls(len(outputs), w.Definition.MaxOutputs))
+	chrome := lang.NewVector(Title(w.Definition.Title), w.Definition.header(w.Browser),
+		w.Notice.View(), w.Notice.Text, StatusText(w.Status), w.PriorityStatus, w.Hint)
+	scroll := renderWorkspace(screen, chrome, lang.NewVector(w.Input.renderData(), lang.NewVector(outputs...)),
+		side, menu, overlay, viewTools, paint)
+	if scroll != nil {
+		*w.Side.Scroll = ys.Int(scroll)
 	}
 	return c.String()
 }
@@ -307,20 +240,14 @@ func BorderedPanel(r Rect, focused bool, title, body string) string {
 }
 func Rows(panes ...string) string    { return lipgloss.JoinVertical(lipgloss.Left, panes...) }
 func Columns(panes ...string) string { return lipgloss.JoinHorizontal(lipgloss.Top, panes...) }
+
+var overlayMenu = ys.Function("climit.view", "overlay-menu")
+var suffixColumns = lang.NewFnFunc2(func(text, start any) any {
+	return ansi.TruncateLeft(text.(string), ys.Int(start), "")
+})
+
 func OverlayMenu(background string, rows []string, r Rect) string {
-	lines := strings.Split(background, "\n")
-	for len(lines) < r.Y+len(rows) {
-		lines = append(lines, "")
-	}
-	for i, text := range rows {
-		y := r.Y + i
-		if y < 0 {
-			continue
-		}
-		before := ansi.Truncate(lines[y], r.X, "")
-		lines[y] = before + strings.Repeat(" ", max(0, r.X-ansi.StringWidth(before))) + MenuLine(text, r.W) + ansi.TruncateLeft(lines[y], r.X+r.W, "")
-	}
-	return strings.Join(lines, "\n")
+	return overlayMenu(background, ys.Strings(rows), rectVector(r), fitColumns, renderMenuLine, suffixColumns).(string)
 }
 
 func Warning(text string) string {

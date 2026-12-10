@@ -1,0 +1,37 @@
+!ys-0
+
+defn enabled-controls(n limit):
+  moves =: if((n > 1) "<>" "")
+  add =: if((n < limit) "+" "")
+  close =: if((n > 1) "X" "")
+  str: moves add close
+
+# New slots refer to their old slot, including the duplicate on insertion.
+defn pane-change(key n active limit):
+  slots =: vec(range(n))
+  cond:
+    (key == '+') && (n < limit):
+      next-slot =: inc(active)
+      vector: next-slot vec(concat(take(next-slot slots) drop(active slots)))
+    (key == 'X') && (n > 1):
+      remaining =: vec(concat(take(active slots) drop(inc(active) slots)))
+      vector: min(active dec(count(remaining))) remaining
+    (n > 1) && ((key == '<') || (key == '>')):
+      step =: if((key == '<') -1 1)
+      target =: mod((active + step) n)
+      vector: target put(slots active target target active)
+
+defn output-targets(slot options controls):
+  kinds =: :['output' 'format']
+  kinds :if options =: conj(kinds 'pane-config')
+  mapv: \([_ slot]) concat(kinds controls)
+
+defn focus-order(n active limit phone sidebar modal options):
+  side =: if(sidebar [['side' 0]] [])
+  slots =: if(phone filter(\(_ == active) range(n)) range(n))
+  controls =: when-not(phone map(str enabled-controls(n limit)))
+  panes =:
+    when-not sidebar && modal:
+      targets =: mapcat(\(output-targets(_ options controls)) slots)
+      into: :[['input' 0]] targets
+  into: side panes

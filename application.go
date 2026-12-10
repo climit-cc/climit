@@ -15,7 +15,9 @@ import (
 	"strings"
 
 	"github.com/climit-cc/climit/event"
+	"github.com/climit-cc/climit/internal/ys"
 	"github.com/climit-cc/climit/textarea"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 // Runner processes one input. Browser applications can supply a Wasm worker.
@@ -181,6 +183,8 @@ func (w *Workspace) Handle(msg any) Command {
 	return cmd
 }
 
+var dialogKey = ys.Function("climit.dialogs", "key-route")
+
 func (w *Workspace) handleEvent(msg any) Command {
 	if d := w.Transfer; d != nil {
 		switch v := msg.(type) {
@@ -265,76 +269,45 @@ func (w *Workspace) handleEvent(msg any) Command {
 		return w.HandlePointer(v)
 	case event.Key:
 		key := v.String()
-		if strings.HasPrefix(w.Modal, "http") && strings.Contains(w.Modal, "#session=v1.") {
-			switch key {
-			case "up":
-				w.Scroll--
-				return nil
-			case "down":
-				w.Scroll++
-				return nil
-			case "pgup":
-				w.Scroll -= max(1, w.Height-4)
-				return nil
-			case "pgdown":
-				w.Scroll += max(1, w.Height-4)
-				return nil
-			}
+		state := lang.NewVector(w.Field != nil, w.ConfigEdit.Failure != "",
+			w.Definition.Shortcuts["suspend"], w.Browser, w.Invalid != "", w.Discard,
+			w.Definition.Shortcuts["paneedit"])
+		route := dialogKey(key, w.Modal, w.Height,
+			lang.NewFnFunc0(func() any { return w.FocusDigit(key) }), state)
+		action, ok := route.(string)
+		if !ok {
+			w.Scroll += ys.Int(route)
+			return nil
 		}
-		if w.FocusDigit(key) {
+		switch action {
+		case "arrange":
 			w.arrange()
-			return nil
-		}
-		if w.Field != nil {
-			switch key {
-			case "enter", "esc":
-				value := w.Field.Value()
-				apply := w.applyField
-				w.Modal = ""
-				w.Field = nil
-				w.applyField = nil
-				if key == "enter" {
-					return apply(value)
-				}
-				return nil
+		case "apply-field", "close-field":
+			value, apply := w.Field.Value(), w.applyField
+			w.Modal, w.Field, w.applyField = "", nil, nil
+			if action == "apply-field" {
+				return apply(value)
 			}
+		case "field":
 			return w.Field.Handle(v)
-		}
-		if w.ConfigEdit.Failure != "" {
-			return w.configFileKey(v.String())
-		}
-		if key != "" && key == w.Definition.Shortcuts["suspend"] {
-			if w.Browser {
-				return nil
-			}
+		case "config-file":
+			return w.configFileKey(key)
+		case "suspend", "close":
 			w.Modal = ""
 			w.CancelCopy()
 			w.QuitPending = false
-			return Suspend
-		}
-		if w.Invalid != "" {
-			switch key {
-			case "tab", "shift+tab", "left", "right":
-				w.Discard = !w.Discard
-			case "r", w.Definition.Shortcuts["paneedit"]:
-				return w.EditSettings()
-			case "d":
-				return w.DiscardEdit()
-			case "enter", "space":
-				if w.Discard {
-					return w.DiscardEdit()
-				}
-				return w.EditSettings()
+			if action == "suspend" {
+				return Suspend
 			}
-			return nil
+		case "toggle-discard":
+			w.Discard = !w.Discard
+		case "edit-settings":
+			return w.EditSettings()
+		case "discard":
+			return w.DiscardEdit()
+		case "workspace":
+			return w.HandleKey(v)
 		}
-		if w.Modal != "" {
-			w.Modal = ""
-			w.CancelCopy()
-			w.QuitPending = false
-			return nil
-		}
-		return w.HandleKey(v)
 	case event.Paste:
 		if w.Field != nil {
 			return w.Field.Handle(v)

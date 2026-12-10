@@ -1,0 +1,204 @@
+!ys-0
+
+defn header(title items columns):
+  loop left (columns(title) + 2), entries items, buttons []:
+    if seq(entries):
+      then:
+        name action =: first(entries)
+        label =: str('[' name ']')
+        right =: left + columns(label)
+        buttons =: conj(buttons [left right label action])
+        recur: (right + 2), rest(entries), buttons
+      else: :[left buttons]
+
+defn header-hit(title-width buttons x):
+  if (x >= 0) && (x < title-width):
+    then: 'title'
+    else:
+      some _ buttons:
+        fn(button):
+          left right label action =: button
+          when (x >= left) && (x < right):
+            =>: action
+
+defn menu-start(height selected):
+  max: 0 (selected - height + 3)
+
+defn menu-hit(rect selected n x y):
+  left top w h =: rect
+  when (left <= x) && (x < (left + w)) && (top < y) && (y < (top + dec(h))):
+    index =: menu-start(h selected) + dec(y) - top
+    vector: index (index < n)
+
+def select-prompt: 'Enter: select  Esc: cancel'
+
+defn menu-rows(height selected choices):
+  start =: menu-start(height selected)
+  end =: min(count(choices) (start + max(0 (height - 2))))
+  items =:
+    for i range(start end):
+      str: if((i == selected) '› ' '  ') choices.$i
+  conj: into(['Select:'] items) select-prompt
+
+defn control-start(width keys):
+  width - 2 - (2 * count(keys))
+
+defn output-title(slot pane focus phone options keys enabled tools):
+  rect body format offset n =: pane
+  button muted columns fit =: tools
+  name =: str('OUTPUT-' inc(slot))
+  name :if phone =: button(str('[' name ' ▾]') (focus == ['output' slot]))
+  format =: button(str('[' format ' ▾]') (focus == ['format' slot]))
+  title =: str(name ' ' format)
+  title :if options =:
+    str: title ' ' button('[Options]' (focus == ['pane-config' slot]))
+  start =: control-start(rect.2 keys)
+  if phone || (start < 0):
+    then: title
+    else:
+      controls =:
+        for key map(str keys):
+          if clojure::string/includes?(enabled key):
+            then: button(key (focus == [key slot]))
+            else: muted(key)
+      prefix =: fit(title max(0 dec(start)) start)
+      str: prefix clojure::string/join(' ' controls)
+
+defn sidebar(side active tools):
+  rect kind rows selected scroll manual =: side
+  button muted columns fit wrap =: tools
+  w =: rect.2
+  h =: max(1 (rect.3 - 3))
+  title =:
+    case kind:
+      'help': 'HELP'
+      'output': str('OPTIONS OUTPUT-' inc(active))
+      else: 'OPTIONS'
+  rows :if (kind == 'help') =:
+    text =: wrap(clojure::string/join("\n" rows) max(1 (w - 3)))
+    clojure::string/split: text /\n/ -1
+  scroll :if ((kind != 'help') && not(manual)) =:
+    max: (inc(selected) - h) min(selected scroll)
+  scroll =: max(0 min(scroll (count(rows) - h)))
+  prefix =: fit(title max(0 (w - 10)) max(0 (w - 9)))
+  title =: str(prefix button('[Close]' false))
+  end =: min(count(rows) (scroll + h))
+  body =: clojure::string/join("\n" subvec(rows scroll end))
+  pane =: :[rect body '' scroll count(rows)]
+  =>: :[pane title scroll]
+
+defn draw-header(w browser focus chrome button columns put-cell):
+  title header notice text status priority hint =: chrome
+  after buttons =: header
+  put-cell: 0 0 title
+  each entry buttons:
+    left right label action =: entry
+    put-cell: left 0 button(label (focus == action))
+  quit? =: not(browser) && (w > 0)
+  width =: if(quit? dec(w) w)
+  when quit?:
+    put-cell: width 0 button('X' (focus == 'quit'))
+  shown =: seq(text) && ((after + columns(text)) <= width)
+  when shown:
+    put-cell: after 0 notice
+  =>: shown
+
+defn render(screen chrome panes side menu overlay tools paint):
+  w h active focus phone browser options keys enabled =: screen
+  input outputs =: panes
+  button muted columns fit wrap =: tools
+  put-cell frame menu-line =: paint
+  notice-in-header =:
+    draw-header: w browser focus.0 chrome button columns put-cell
+  frame: input str('INPUT  ' button('[Clear]' false)) (focus.0 == 'input')
+  each i range(count(outputs)):
+    pane =: outputs.$i
+    title =: output-title(i pane focus phone options keys enabled tools)
+    focused =: (active == i) && not(focus.0.in?(qw(input side)))
+    frame: pane title focused
+  scroll =:
+    when side:
+      pane title start =: sidebar(side active tools)
+      frame: pane title (focus.0 == 'side')
+      =>: start
+  title header notice text status priority hint =: chrome
+  show-notice =: seq(text) && not(notice-in-header) && not(priority)
+  footer =: if(show-notice notice status)
+  put-cell: 0 (h - 2) footer
+  when-not phone:
+    put-cell: 0 dec(h) muted(hint)
+  when menu:
+    rect choices selected =: menu
+    rows =: menu-rows(rect.3 selected choices)
+    each i range(count(rows)):
+      put-cell: rect.0 (rect.1 + i) menu-line(rows.$i rect.2)
+  when overlay:
+    rect body =: overlay
+    lines =: clojure::string/split(body /\n/ -1)
+    each i range(count(lines)):
+      put-cell: rect.0 (rect.1 + i) lines.$i
+  =>: scroll
+
+defn scrollbar(body w h offset total track thumb fit):
+  if (w < 2) || (h < 1) || (total <= h):
+    then: body
+    else:
+      size =: max(1 ((h * h) // total))
+      offset =: max(0 min(offset (total - h)))
+      start =: (offset * (h - size)) // (total - h)
+      lines =: clojure::string/split(body /\n/ -1)
+      width =: dec(w)
+      rows =:
+        for i range(h):
+          text =: lines.$i || ''
+          mark =: if(((start <= i) && (i < (start + size))) thumb track)
+          str: fit(text width width) mark
+      separator =: "\n"
+      clojure::string/join: separator rows
+
+defn lines(text): clojure::string/split(text /\n/ -1)
+defn join-lines(rows): clojure::string/join("\n" rows)
+
+defn frame(rect title body focused maximized clip box put-cell):
+  x y w h =: rect
+  when (w >= 2) && (h >= 3):
+    color =: cond(maximized '214' focused '45' :else '240')
+    content =: take((h - 2) lines(str(title "\n" body)))
+    content =: join-lines(map(\(clip(_ (w - 2))) content))
+    painted =: vec(take(h lines(box(content color maximized))))
+    each i range(count(painted)):
+      put-cell: x (y + i) painted.$i
+
+defn overlay-menu(background rows rect fit menu-line suffix):
+  x y w h =: rect
+  base =: lines(background)
+  base =: into(base repeat(max(0 (y + count(rows) - count(base))) ''))
+  join-lines:
+    reduce-kv _ base rows:
+      fn(base i text):
+        row =: y + i
+        if row < 0:
+          then: base
+          else:
+            old =: base.$row
+            line =: str(fit(old x x) menu-line(text w) suffix(old (x + w)))
+            put: base row line
+
+defn spaces(n): clojure::string/join(repeat(n ' '))
+
+defn form-body(rows width selected column button disabled clip):
+  join-lines:
+    for i range(count(rows)):
+      text indent controls =: rows.$i
+      focus =: i == selected
+      labels =:
+        for j range(count(controls)):
+          label padding enabled =: controls.$j
+          active =: focus && (j == column)
+          label =: if(enabled button(label active) disabled(label))
+          if j == dec(count(controls)):
+            then: label
+            else: str(label spaces(padding))
+      prefix =: if(focus '› ' '  ')
+      line =: str(prefix text spaces(indent) clojure::string/join('  ' labels))
+      clip: line max(1 (width - 2))

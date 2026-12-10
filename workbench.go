@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/climit-cc/climit/event"
+	"github.com/climit-cc/climit/internal/ys"
 	"github.com/climit-cc/climit/textarea"
 )
 
@@ -263,24 +264,19 @@ func (w *Workspace) OpenSide(kind string) {
 	w.ManualScroll = false
 }
 
+var focusDigit = ys.Function("climit.input", "focus-digit")
+var navigationHint = ys.Function("climit.input", "navigation-hint")
+
 func (w *Workspace) FocusDigit(key string) bool {
 	if !w.PanePending {
 		return false
 	}
 	w.PanePending = false
-	if len(key) != 1 || key[0] < '0' || key[0] > '9' {
-		return key == "esc"
+	result := focusDigit(key, w.Definition.MaxOutputs, w.Settings.Count)
+	if kind := ys.Item(result, 1); kind != nil {
+		w.SetFocus(Focus{Kind: kind.(string), Slot: ys.Int(ys.Item(result, 2))})
 	}
-	pane := int(key[0] - '0')
-	if pane > w.Definition.MaxOutputs {
-		return false
-	}
-	if pane == 0 {
-		w.SetFocus(Focus{Kind: "input"})
-	} else if pane <= w.Settings.Count {
-		w.SetFocus(Focus{"output", pane - 1})
-	}
-	return true
+	return ys.Item(result, 0).(bool)
 }
 
 // ReadPane handles editing and scrolling left over after shortcuts and dialogs.
@@ -342,17 +338,7 @@ func (w *Workspace) View(format func(int) string) WorkspaceView {
 	v := WorkspaceView{
 		Definition: w.Definition, Width: w.Width, Height: w.Height, Active: w.Active, Focus: w.Focus, Phone: w.PhoneOrientation() != "", Browser: w.Browser,
 		Maximized: w.Maximized, Status: w.Status, Notice: w.Notice, PriorityStatus: w.PanePending || w.QuitPending,
-		Hint: "Tab key to navigate.",
-	}
-	if shortcut := w.Definition.Shortcuts["help"]; shortcut != "" {
-		label := strings.ToUpper(strings.TrimPrefix(shortcut, "ctrl+"))
-		if strings.HasPrefix(shortcut, "ctrl+") {
-			label = "Ctrl-" + label
-		}
-		v.Hint += " " + label + " for Help."
-	}
-	if w.Settings.Mouse {
-		v.Hint = "Use Mouse or " + v.Hint
+		Hint: navigationHint(w.Definition.Shortcuts["help"], w.Settings.Mouse).(string),
 	}
 	if w.PanePending {
 		v.Status = fmt.Sprintf("Focus pane: 0 INPUT, 1-%d OUTPUT; Esc cancels", min(9, w.Definition.MaxOutputs))
@@ -369,28 +355,16 @@ func (w *Workspace) View(format func(int) string) WorkspaceView {
 	return v
 }
 
+var menuRect = ys.Function("climit.layout", "menu-rect")
+
 // MenuRect anchors a menu to its pane button or settings row.
 func (w *Workspace) MenuRect(row, count int) Rect {
-	width := min(40, w.Width)
-	height := min(count+2, max(1, w.Height-3))
-	x := w.SideRect.X + 3
-	anchorY := w.SideRect.Y + 2 + row - w.Scroll
+	var pane Rect
 	if w.Menu == "format" || w.Menu == "output-select" {
-		r := w.Panes[w.Active].Rect
-		x, anchorY = r.X+10, r.Y+1
-		if w.PhoneOrientation() != "" {
-			x += 4
-		}
-		if w.Menu == "output-select" {
-			x = r.X + 1
-		}
+		pane = w.Panes[w.Active].Rect
 	}
-	y := anchorY + 1
-	// Prefer below the button, then above it if the menu will not fit.
-	if y+height > w.Height-2 && anchorY-height >= 0 {
-		y = anchorY - height
-	}
-	return Rect{X: max(0, min(x, w.Width-width)), Y: max(0, min(y, w.Height-height-2)), W: width, H: height}
+	return layoutRect(menuRect(w.Width, w.Height, row, count, w.Scroll, w.Menu,
+		w.PhoneOrientation() != "", rectVector(w.SideRect), rectVector(pane)))
 }
 
 // SyncFocus reconciles focus and layout with the current output count.

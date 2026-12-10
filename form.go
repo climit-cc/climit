@@ -4,10 +4,10 @@
 package climit
 
 import (
-	"strings"
-
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/climit-cc/climit/internal/ys"
+	"github.com/glojurelang/glojure/pkg/lang"
 )
 
 type Control struct {
@@ -23,62 +23,64 @@ type FormRow struct {
 	Indent   int
 }
 
-func (row FormRow) ControlAt(column int) int {
-	x := row.Indent
-	for i, control := range row.Controls {
-		width := ansi.StringWidth(control.Label)
-		if column >= x && column < x+width && control.Activate != nil {
-			return i
-		}
-		x += width + control.Padding + 2
+var controlAt = ys.Function("climit.forms", "control-at")
+var rowEnds = ys.Function("climit.forms", "row-ends")
+var nextFormFocus = ys.Function("climit.forms", "next-focus")
+
+func controlMetrics(controls []Control) *lang.Vector {
+	entries := make([]any, len(controls))
+	for i, c := range controls {
+		entries[i] = lang.NewVector(ansi.StringWidth(c.Label), c.Padding, c.Activate != nil)
 	}
-	return -1
+	return lang.NewVector(entries...)
 }
 
+func (row FormRow) ControlAt(column int) int {
+	return ys.Int(controlAt(controlMetrics(row.Controls), row.Indent, column))
+}
 func PackControls(controls []Control, width, indent int) []FormRow {
-	width -= indent
+	ends := rowEnds(controlMetrics(controls), width-indent)
 	var rows []FormRow
-	start, used := 0, 0
-	for i, control := range controls {
-		size := ansi.StringWidth(control.Label)
-		if i > start && used+2+size > width {
-			rows = append(rows, FormRow{Controls: controls[start:i], Indent: indent})
-			start, used = i, 0
-		}
-		if i > start {
-			used += 2
-		}
-		used += size + control.Padding
-	}
-	if start < len(controls) {
-		rows = append(rows, FormRow{Controls: controls[start:], Indent: indent})
+	start := 0
+	for i := range lang.Count(ends) {
+		end := ys.Int(ys.Item(ends, i))
+		rows = append(rows, FormRow{Controls: controls[start:end], Indent: indent})
+		start = end
 	}
 	return rows
 }
 
-func FormView(rows []FormRow, width, focusedRow, focusedColumn int) string {
-	var lines []string
+func focusCells(rows []FormRow) *lang.Vector {
+	cells := make([]any, len(rows))
 	for i, row := range rows {
-		prefix := "  "
-		if i == focusedRow {
-			prefix = "› "
+		if row.Input != nil {
+			cells[i] = lang.NewVector(true)
+			continue
 		}
-		var controls []string
-		for col, control := range row.Controls {
-			focused := i == focusedRow && col == focusedColumn
-			label := Button(control.Label, focused)
-			if control.Activate == nil {
-				label = lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Render(control.Label)
-			}
-			if col+1 < len(row.Controls) {
-				label += strings.Repeat(" ", control.Padding)
-			}
-			controls = append(controls, label)
+		enabled := make([]any, len(row.Controls))
+		for j, c := range row.Controls {
+			enabled[j] = c.Activate != nil
 		}
-		line := prefix + row.Text + strings.Repeat(" ", row.Indent) + strings.Join(controls, "  ")
-		lines = append(lines, ansi.Truncate(line, max(1, width-2), ""))
+		cells[i] = lang.NewVector(enabled...)
 	}
-	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("45")).Width(width).Render(strings.Join(lines, "\n"))
-	return box
+	return lang.NewVector(cells...)
+}
+
+var formBody = ys.Function("climit.view", "form-body")
+var disabledLabel = lang.NewFnFunc1(func(label any) any {
+	return lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Render(label.(string))
+})
+
+func FormView(rows []FormRow, width, focusedRow, focusedColumn int) string {
+	data := make([]any, len(rows))
+	for i, row := range rows {
+		controls := make([]any, len(row.Controls))
+		for j, c := range row.Controls {
+			controls[j] = lang.NewVector(c.Label, c.Padding, c.Activate != nil)
+		}
+		data[i] = lang.NewVector(row.Text, row.Indent, lang.NewVector(controls...))
+	}
+	body := formBody(lang.NewVector(data...), width, focusedRow, focusedColumn, renderButton, disabledLabel, clipColumns)
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("45")).Width(width).Render(body.(string))
 }

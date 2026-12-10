@@ -1,0 +1,145 @@
+!ys-0
+
+defn format-limit(formats limit):
+  when count(formats) > limit:
+    str: "TUI accepts at most $limit output format flags"
+
+# Documents number outputs from one. Display slots start at zero.
+defn restore(formats limit example edit):
+  set-count set-format remove-output reset-example =: edit
+  when seq(formats):
+    set-count: count(formats)
+    each slot range(count(formats)):
+      set-format: inc(slot) formats.$slot
+    each number range(inc(count(formats)) inc(limit)):
+      remove-output: number
+  when example:
+    reset-example:
+
+defn resize(old n limit duplicate remove-output):
+  each number range(inc(old) inc(n)):
+    duplicate: old number
+  each number range(inc(n) inc(limit)):
+    remove-output: number
+
+defn start-overrides(flags formats invalid apply-output sync-session):
+  when seq(flags) && not(invalid):
+    error =:
+      some _ range(max(1 count(formats))):
+        fn(slot):
+          apply-output: inc(slot) formats.$slot
+    or: error sync-session()
+
+defn resume(n limit before-count live was-live input-changed pending? effects):
+  restore-text changed? run stop =: effects
+  all =: live && (input-changed || not(was-live))
+  each slot range(n):
+    restore-text: slot
+    when pending?(slot) || all || (slot >= before-count) || changed?(slot):
+      run: slot
+  each slot range(n limit):
+    stop: slot
+
+# Mutate host panes using the snapshot taken before changing any slots.
+# Schedule runs only after the reordered session has been saved.
+defn reorder(order n key focus live actions):
+  clear-slot remove-output replace-output finish run =: actions
+  runs =:
+    reduce _ [] range(max(n count(order))):
+      fn(runs slot):
+        source =: order.$slot
+        if source == slot:
+          then: runs
+          else:
+            clear-slot: slot
+            if nil?(source):
+              then:
+                remove-output: inc(slot)
+                =>: runs
+              else:
+                copy? =: (key == '+') && (slot == focus)
+                status =: replace-output(slot source copy?)
+                if (status == 'Running') || (copy? && live):
+                  then: conj(runs slot)
+                  else: runs
+  finish: count(order) focus
+  each slot runs:
+    run: slot
+
+# Prepare edits against a cloned document. Save before running any outputs.
+defn update-outputs(slots n prepare removed commit run):
+  error =:
+    some _ slots:
+      fn(slot):
+        if (slot < 0) || (slot >= n):
+          removed:
+          prepare: inc(slot)
+  error =: error || commit()
+  when-not error:
+    each slot slots:
+      run: slot
+  =>: error
+
+# A personal template seeds the local session only on first use.
+defn initial-source(path local use-template missing? template-path):
+  cond:
+    seq(path): path
+    use-template && missing?(local):
+      candidate =: template-path()
+      if: (candidate && not(missing?(candidate))) candidate local
+    else: local
+
+defn save-session(editing invalid encode store browser report):
+  when encode && not(editing) && empty?(invalid):
+    data error =: encode()
+    or:
+      =>: error
+      let error store(data):
+        if browser && error:
+          report: error
+          =>: error
+
+defn run-all(save report n run notice show batch):
+  if-let error save():
+    report: error
+    let cmds mapv(run range(n())):
+      cmds :if seq(notice) =: conj(cmds show(notice))
+      batch: cmds*
+
+defn start-live(live invalid blink run batch):
+  if live && empty?(invalid):
+    batch: blink run()
+    =>: blink
+
+defn load-session(path local template? fs read-doc decode invalidate):
+  missing? template-path absent? wrap =: fs
+  source =: initial-source(path local template? missing? template-path)
+  data error =: read-doc(source)
+  if error:
+    then:
+      optional =: empty?(path) && (source == local) && absent?(error)
+      when-not optional:
+        invalidate: error
+        =>: error
+    else:
+      when-let error decode(data):
+        invalidate: error
+        when source != local:
+          wrap: source error
+
+defn discard-edit(clear-invalid invalidate save finish run):
+  clear-invalid:
+  error =: save()
+  if error:
+    then: invalidate(error)
+    else:
+      clear-invalid:
+      finish:
+      run:
+
+defn input-changed(n stop advance mark schedule):
+  stop:
+  revision =: advance('Edited; output stale')
+  each slot range(n):
+    mark: slot 'Stale'
+  schedule: 300 revision

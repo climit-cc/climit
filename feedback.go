@@ -4,7 +4,7 @@
 package climit
 
 import (
-	"strings"
+	"github.com/climit-cc/climit/internal/ys"
 	"time"
 )
 
@@ -68,20 +68,20 @@ func (w *Workspace) HandleFeedback(msg any) (Command, bool) {
 	return nil, true
 }
 
+var clipboardResult = ys.Function("climit.feedback", "clipboard-result")
+
 func (w *Workspace) finishCopy(v copyResult) Command {
+	var message any
 	if v.err != nil {
-		switch v.kind {
-		case CopyCommand:
-			w.ModalTitle = strings.ReplaceAll(w.ModalTitle, "Copying command...", "Clipboard copy failed.")
-			w.Status = v.err.Error()
-		case CopyLink:
-			w.Status = "Session URL copy failed: " + v.err.Error()
-			if !w.Browser {
-				w.ModalTitle, w.Modal, w.Scroll = "Share session - select and copy the URL", v.text, 0
-			}
-		case CopyPane:
-			w.Status = "Clipboard unavailable. Select and copy the preview."
-		}
+		message = v.err.Error()
+	}
+	result := clipboardResult(int(v.kind), len(v.text), message, w.Browser, w.ModalTitle, w.Status)
+	w.ModalTitle = ys.Item(result, 0).(string)
+	w.Status = ys.Item(result, 1).(string)
+	if ys.Item(result, 2).(bool) {
+		w.Modal, w.Scroll = v.text, 0
+	}
+	if v.err != nil {
 		if w.Browser && w.Bindings.Preview != nil {
 			return w.Bindings.Preview(v.text)
 		}
@@ -91,18 +91,9 @@ func (w *Workspace) finishCopy(v copyResult) Command {
 		return nil
 	}
 	notice := w.Notice.Show("Copied")
-	switch v.kind {
-	case CopyCommand:
-		w.ModalTitle = strings.ReplaceAll(w.ModalTitle, "Copying command...", "Cmd copied to clipboard.")
-	case CopyLink:
-		if w.Status == "Copying session URL..." {
-			w.Status = "Ready"
-		}
-		if len(v.text) > 8192 {
-			w.Status = "Long link; some sharing apps may truncate it."
-			expired := shareStatusExpired{v.generation, w.Status}
-			return Batch(notice, After(5*time.Second, func(time.Time) any { return expired }))
-		}
+	if ys.Item(result, 3).(bool) {
+		expired := shareStatusExpired{v.generation, w.Status}
+		return Batch(notice, After(5*time.Second, func(time.Time) any { return expired }))
 	}
 	return notice
 }

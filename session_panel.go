@@ -3,7 +3,11 @@
 
 package climit
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/climit-cc/climit/internal/ys"
+)
 
 // PanelExtensions bind application-specific controls alongside declared fields.
 type PanelExtensions struct {
@@ -15,6 +19,9 @@ type PanelExtensions struct {
 	Reset            func() Command
 }
 
+var panelAction = ys.Function("climit.panels", "panel-action")
+var panelSource = ys.Function("climit.panels", "panel-source")
+
 func (s *SessionApplication[S, O]) OutputPanel(labels bool) Panel {
 	values := map[string][]PanelValue{}
 	if s.panel.Values != nil {
@@ -23,20 +30,22 @@ func (s *SessionApplication[S, O]) OutputPanel(labels bool) Panel {
 	o := s.document().Outputs[s.Active+1]
 	fields := *s.adapter.Fields(&o)
 	for _, item := range s.Definition.Panels["output"] {
-		switch {
-		case item.Field == "plugins" && s.plugins != nil:
+		source := panelSource(item.Field, item.Kind, len(item.Args) != 0,
+			s.panel.ConfiguredFields, s.plugins != nil)
+		switch source {
+		case "plugins":
 			for _, c := range s.PluginControls() {
 				values[item.Field] = append(values[item.Field], PanelValue{Name: c.Label})
 			}
-		case item.Kind == "toggles":
+		case "options":
 			for _, key := range s.Definition.Options {
 				values[item.Field] = append(values[item.Field], PanelValue{Name: key, Value: fields[key]})
 			}
-		case len(item.Args) > 0 && !s.panel.ConfiguredFields:
+		case "value":
 			values[item.Field] = []PanelValue{{Value: fields[item.Field]}}
-		case item.Field == "format":
+		case "format":
 			values[item.Field] = []PanelValue{{Value: s.Definition.Formats[s.Bindings.Format(s.Active)].Label}}
-		case item.Kind == "button":
+		case "button":
 			values[item.Field] = []PanelValue{{}}
 		}
 	}
@@ -104,14 +113,16 @@ func (s *SessionApplication[S, O]) ActivateSide() Command {
 	f := sel.Item
 	o := s.document().Outputs[s.Active+1]
 	fields := s.adapter.Fields(&o)
-	switch {
-	case f.Field == "plugins" && s.plugins != nil:
+	action := panelAction(f.Field, f.Kind, len(f.Args) > 0, len(f.Flags) > 0,
+		s.panel.ConfiguredFields, s.plugins != nil, s.panel.Copy != nil)
+	switch action {
+	case "plugin":
 		controls := s.PluginControls()
 		if sel.Entry < len(controls) {
 			return s.ActivatePlugin(controls[sel.Entry])
 		}
 		return nil
-	case f.Kind == "toggles":
+	case "toggle":
 		key := s.Definition.Options[sel.Entry]
 		next := NextToggle((*fields)[key])
 		if next == false && s.Definition.ToggleArgs.Off == nil {
@@ -119,22 +130,20 @@ func (s *SessionApplication[S, O]) ActivateSide() Command {
 		}
 		*fields = fields.With(key, next)
 		return s.SaveOutput(o)
-	case f.Configured() && s.panel.ConfiguredFields:
-		return s.panel.Activate(sel)
-	case len(f.Args) > 0:
+	case "text", "choices":
 		value, _ := (*fields)[f.Field].(string)
-		if f.Kind == "text" {
+		if action == "text" {
 			return s.EditField(f.Label, "Enter: apply  Esc: cancel", value, func(v string) Command {
 				*fields = fields.With(f.Field, v)
 				return s.SaveOutput(o)
 			})
 		}
 		s.Menu, s.Choice = "field", max(0, slices.Index(f.Choices, value))
-	case f.Field == "format":
+	case "format":
 		return s.action("format")
-	case f.Field == "reset":
+	case "reset":
 		return s.ResetOutput()
-	case f.Field == "copy" && s.panel.Copy != nil:
+	case "copy":
 		return s.panel.Copy()
 	default:
 		if s.panel.Activate != nil {

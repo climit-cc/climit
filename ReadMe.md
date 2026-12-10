@@ -113,8 +113,9 @@ flags, and whether command previews place the output format last.
 and browser interfaces. Run it from this repository with Go 1.26 or later.
 
 ```sh
-go run ./examples/text/cmd --tui
-printf 'hello there\n' | go run ./examples/text/cmd --upper
+make example-text
+./text --tui
+printf 'hello there\n' | ./text --upper
 go test ./...
 ```
 
@@ -144,3 +145,33 @@ CLI_TUI_TESTS=examples/text/web TEST_SUBPATH=/text \
   .cache/web/node_modules/.bin/playwright test \
   --config=web/playwright.config.mjs --project=chromium
 ```
+
+## Developing the TUI in YAMLScript
+
+Edit the sources under `src/climit/`.
+The modules cover these parts of CLImit.
+
+| Module | Behavior |
+| --- | --- |
+| `view.ys` | Workspace rendering, menu and header hit testing, scrollbars |
+| `dialogs.ys` | Modal key handling and scrollable previews |
+| `transfer.ys` | Copying, validating and merging settings |
+| `definition.ys` | Application definition validation |
+| `lifecycle.ys` | Startup overrides, output edits, reordering and resuming runs |
+| `layout.ys` | Pane geometry and grid selection |
+| `panes.ys` | Output operations and focus order |
+| `forms.ys` | Control rows, hit testing and transfer navigation |
+| `panels.ys` | Global and output control labels and menu choices |
+| `settings.ys` | Defaults, field visibility, plugin choices and field editing |
+| `commands.ys` | Arguments, field validation and shell command previews |
+| `session.ys` | Session text, layout migration and output header validation |
+| `input.ys` | Keyboard actions, pointer hit testing and shortcut help |
+| `feedback.ys` | Clipboard feedback and expiring notices |
+
+Run `make generate` after editing a source and commit the generated Go
+loader with it.
+To regenerate one module, use a target such as `make generate-commands`.
+Intermediate Clojure files stay under `.cache/ys-generate/`.
+Run `make generate-check` to verify that the pinned tools reproduce the
+loaders, then `make test` to exercise them through the Go API.
+Consumers build the checked-in Go packages with their usual Go toolchain.
