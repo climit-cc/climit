@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+version=${CLIMIT_RELEASE_VERSION:-}
+tag=v${version#v}
+if [[ ! $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo 'Usage: make release v=MAJOR.MINOR.PATCH [a=1] [d=1]' >&2
+  exit 1
+fi
+
+if ! branch=$(git symbolic-ref --quiet --short HEAD); then
+  echo 'Release requires a checked-out branch.' >&2
+  exit 1
+fi
+if [[ $branch != main && ${CLIMIT_RELEASE_ALLOW_BRANCH:-} != 1 ]]; then
+  echo "Release requires main. Use a=1 to release from $branch." >&2
+  exit 1
+fi
+
+ref=refs/tags/$tag
+existing_tag=false
+if git show-ref --verify --quiet "$ref"; then
+  existing_tag=true
+  commit=$(git rev-parse "$ref^{commit}")
+  if ! git merge-base --is-ancestor "$commit" HEAD; then
+    echo "$tag points to a commit outside $branch." >&2
+    exit 1
+  fi
+else
+  commit=$(git rev-parse HEAD)
+fi
+
+printf 'Release CLImit %s from %s (%s)\n' "$tag" "$branch" "$commit"
+if [[ ${CLIMIT_RELEASE_DRY_RUN:-} == 1 ]]; then
+  exit 0
+fi
+
+# Test the exact snapshot that the release will contain.
+source_dir=$(mktemp -d)
+trap 'rm -rf "$source_dir"' EXIT
+git archive "$commit" | tar -x -C "$source_dir"
+GOWORK=off "$1" -C "$source_dir" test -mod=readonly ./...
+
+if [[ $existing_tag == false ]]; then
+  git tag -a "$tag" "$commit" -m "Release CLImit $tag"
+fi
+git -c push.followTags=false push origin "$ref"
+if ! "$2" release view "$tag" >/dev/null 2>&1; then
+  "$2" release create "$tag" --verify-tag --title "CLImit $tag" --generate-notes
+fi
