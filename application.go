@@ -156,6 +156,21 @@ func (w *Workspace) Init() Command {
 }
 
 func (w *Workspace) Handle(msg any) Command {
+	if w.about != nil {
+		if cmd, handled := w.handleAbout(msg); handled {
+			return cmd
+		}
+	}
+	switch v := msg.(type) {
+	case event.Pointer:
+		if v.Kind == event.Motion {
+			w.hover = w.hoverAction(v)
+			return nil
+		}
+		w.hover = Focus{}
+	case event.Key, event.Size, event.Resume, event.Blur, BrowserAction:
+		w.hover = Focus{}
+	}
 	if k, ok := msg.(event.Key); ok && w.Definition != nil && slices.Contains(w.Definition.IgnoredKeys, k.String()) {
 		return nil
 	}
@@ -359,11 +374,14 @@ func (w *Workspace) Screen() Screen {
 		prompt, focused = w.Field.View(), true
 	}
 	if w.RepositoryLink != nil {
-		w.RepositoryLink(w.Transfer == nil)
+		w.RepositoryLink(w.Transfer == nil && w.Modal == "" && w.Invalid == "" && w.about == nil)
+	}
+	if w.Host != nil && w.Host.Hover != nil {
+		w.Host.Hover(w.pointerHovered())
 	}
 	if w.InputArea != nil {
 		r := w.InputRect
-		edit := w.Sidebar == "" && w.Menu == "" && w.Modal == "" && w.Transfer == nil
+		edit := w.Sidebar == "" && w.Menu == "" && w.Modal == "" && w.Transfer == nil && w.about == nil
 		if !edit {
 			r = Rect{}
 		}
@@ -376,6 +394,8 @@ func (w *Workspace) Screen() Screen {
 	switch {
 	case w.Invalid != "":
 		content = ConfigErrorView(w.Width, w.Invalid, w.Discard)
+	case w.about != nil:
+		content = w.renderAbout()
 	case w.Modal != "":
 		content = w.Preview(w.ModalTitle, w.Modal, prompt, w.ConfigEdit.Failure != "")
 	default:

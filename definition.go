@@ -120,6 +120,7 @@ type Definition struct {
 	PanelHints           struct{ Output, Browser, Terminal, Close string } `yaml:"panel-hints"`
 	Panels               map[string][]PanelItem
 	Title                string
+	About                string
 	CopySettings         []string `yaml:"copy-settings"`
 	Header               []HeaderAction
 	Input                string

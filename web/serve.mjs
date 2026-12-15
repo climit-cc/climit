@@ -1,10 +1,10 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-const root = path.resolve('.cache/web/site');
+const root = path.resolve(process.env.WEB_SITE_DIR || '.cache/web/site');
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 8000);
-const types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.txt': 'text/plain'};
+const types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.txt': 'text/plain', '.png': 'image/png'};
 const server = http.createServer(async (req, res) => {
   try {
     if (!['GET', 'HEAD'].includes(req.method)) {res.writeHead(405).end(); return;}

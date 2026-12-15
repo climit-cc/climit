@@ -4,7 +4,7 @@ import path from 'node:path';
 import {wasmWorkspace} from './wasm.mjs';
 
 // Build a static site for an application with Go ui and worker entry points.
-export async function buildSite({root, source, cache, go, workspace, directories, repositoryURL, page, processor, license = path.join(root, 'LICENSE')}) {
+export async function buildSite({root, source, cache, go, workspace, directories, page, processor, license = path.join(root, 'LICENSE')}) {
   const tuiSource = import.meta.dirname;
   const site = path.join(cache, 'site');
   await fs.mkdir(cache, {recursive: true});
@@ -24,7 +24,7 @@ export async function buildSite({root, source, cache, go, workspace, directories
     await fs.copyFile(path.join(goroot, 'lib/wasm/wasm_exec.js'), path.join(staging, 'wasm_exec.js'));
     const {build} = await import(path.join(cache, 'node_modules/esbuild/lib/main.js'));
     await build({entryPoints: {app: path.join(tuiSource, 'app.js'), worker: processor?.entry || path.join(tuiSource, 'worker.js')},
-      bundle: true, format: 'esm', define: {__BUILD_ID__: JSON.stringify('__CLI_BUILD_ID__'), __REPOSITORY_URL__: JSON.stringify(repositoryURL), __RESERVED_KEYS__: JSON.stringify(page.reservedKeys || []), __IGNORED_KEYS__: JSON.stringify(page.ignoredKeys || []), __CONTROL_KEYS__: JSON.stringify(page.controlKeys || []), __APP_LANGUAGE__: JSON.stringify(page.language), __APP_NAME__: JSON.stringify(page.appName), __APP_BRIDGE__: JSON.stringify(page.bridge), __APP_GUIDE__: JSON.stringify(page.guideTitle)}, outdir: staging, minify: true,
+      bundle: true, format: 'esm', define: {__BUILD_ID__: JSON.stringify('__CLI_BUILD_ID__'), __RESERVED_KEYS__: JSON.stringify(page.reservedKeys || []), __IGNORED_KEYS__: JSON.stringify(page.ignoredKeys || []), __CONTROL_KEYS__: JSON.stringify(page.controlKeys || []), __APP_LANGUAGE__: JSON.stringify(page.language), __APP_NAME__: JSON.stringify(page.appName), __APP_BRIDGE__: JSON.stringify(page.bridge), __APP_GUIDE__: JSON.stringify(page.guideTitle)}, outdir: staging, minify: true,
       nodePaths: [path.join(cache, 'node_modules')], legalComments: 'linked'});
     const template = await fs.readFile(path.join(tuiSource, 'index.html'), 'utf8');
     await fs.writeFile(path.join(staging, 'index.html'),

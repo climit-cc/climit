@@ -20,29 +20,73 @@ const terminal = new Terminal({fontSize: 15, fontFamily: 'monospace', cursorBlin
 const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.open($('terminal'));
-const repositoryLink = $('repository-link');
-repositoryLink.href = __REPOSITORY_URL__;
-let repositoryLinkEnabled = true;
-function positionRepositoryLink() {
-  const rect = $('terminal').querySelector('.xterm-screen').getBoundingClientRect();
+const terminalScreen = $('terminal').querySelector('.xterm-screen');
+const aboutTrigger = $('about-trigger');
+aboutTrigger.setAttribute('aria-label', 'About ' + __APP_NAME__);
+let aboutTriggerEnabled = true;
+function positionTitleControl() {
+  const rect = terminalScreen.getBoundingClientRect();
   document.documentElement.style.setProperty('--terminal-input-top', `${rect.top}px`);
   document.documentElement.style.setProperty('--terminal-input-left', `${rect.left}px`);
-  repositoryLink.hidden = !repositoryLinkEnabled ||
-    !terminal.buffer.active.getLine(0)?.translateToString(true).startsWith(__APP_NAME__ + '  ');
-  Object.assign(repositoryLink.style, {
+  const buffer = terminal.buffer.active;
+  const row = buffer.getLine(buffer.viewportY);
+  const heading = row?.translateToString(true);
+  aboutTrigger.hidden = !aboutTriggerEnabled ||
+    !(heading === __APP_NAME__ || heading?.startsWith(__APP_NAME__ + '  '));
+  if (aboutTrigger.hidden) return;
+  let col = 0, name = '';
+  while (col < terminal.cols && name.length < __APP_NAME__.length) {
+    const cell = row.getCell(col);
+    name += cell.getChars() || ' ';
+    col += cell.getWidth() || 1;
+  }
+  Object.assign(aboutTrigger.style, {
     left: `${rect.left}px`, top: `${rect.top}px`,
-    width: `${Array.from(__APP_NAME__).length * rect.width / terminal.cols}px`, height: `${rect.height / terminal.rows}px`,
+    width: `${col * rect.width / terminal.cols}px`, height: `${rect.height / terminal.rows}px`,
   });
 }
-terminal.onRender(positionRepositoryLink);
+terminal.onRender(positionTitleControl);
 
 let running = false;
 let volatileSession;
 const sessionKey = `${__APP_NAME__}:${new URL('.', location.href).pathname}:session`;
 const status = text => {$('status').textContent = text;};
 const action = (name, text = '') => {if (running) window[__APP_BRIDGE__ + "Action"](name, text);};
+aboutTrigger.onclick = () => action('about');
+function showAbout(title, description, repository) {
+  $('about-title').textContent = title;
+  $('about-description').textContent = description;
+  const link = $('about-repository');
+  link.hidden = !repository;
+  if (repository) link.href = repository;
+  else link.removeAttribute('href');
+  $('about-dialog').showModal();
+}
 const input = text => {if (running) window[__APP_BRIDGE__ + "Input"](text);};
 const control = letter => input(String.fromCharCode(letter.charCodeAt(0) - 96));
+// Send mouse hover through the same input stream as terminal clicks.
+let hoverColumn = -1, hoverRow = -1;
+function clearHover() {
+  if (hoverColumn < 0) return;
+  hoverColumn = hoverRow = -1;
+  input(`\x1b[<35;${terminal.cols + 1};${terminal.rows + 1}M`);
+}
+terminalScreen.addEventListener('pointermove', event => {
+  if (!running || event.pointerType !== 'mouse' || event.buttons) return;
+  const rect = terminalScreen.getBoundingClientRect();
+  const col = Math.floor((event.clientX - rect.left) * terminal.cols / rect.width);
+  const row = Math.floor((event.clientY - rect.top) * terminal.rows / rect.height);
+  if (col < 0 || col >= terminal.cols || row < 0 || row >= terminal.rows) {
+    clearHover();
+    return;
+  }
+  if (col === hoverColumn && row === hoverRow) return;
+  hoverColumn = col;
+  hoverRow = row;
+  input(`\x1b[<35;${col + 1};${row + 1}M`);
+});
+terminalScreen.addEventListener('pointerleave', clearHover);
+terminalScreen.addEventListener('pointerdown', () => {hoverColumn = hoverRow = -1;});
 const touchDevice = () => matchMedia('(pointer: coarse)').matches;
 let inputArea = {x: 0, y: 0, width: 0, height: 0};
 const refocus = () => {if (running && !touchDevice()) terminal.focus();};
@@ -59,7 +103,7 @@ $('terminal').addEventListener('pointerdown', event => {
   if (!editable) terminal.blur();
 }, true);
 terminalInput.readOnly = touchDevice();
-const resize = () => {fit.fit(); positionRepositoryLink(); if (running) window[__APP_BRIDGE__ + "Resize"](terminal.cols, terminal.rows);};
+const resize = () => {fit.fit(); positionTitleControl(); if (running) window[__APP_BRIDGE__ + "Resize"](terminal.cols, terminal.rows);};
 new ResizeObserver(resize).observe($('terminal'));
 function fitVisibleViewport() {
   const viewport = window.visualViewport;
@@ -67,7 +111,7 @@ function fitVisibleViewport() {
   if (!viewport || Math.abs(viewport.scale - 1) > .01) return;
   document.documentElement.style.setProperty('--viewport-height', `${viewport.height}px`);
   document.documentElement.style.setProperty('--viewport-top', `${viewport.offsetTop}px`);
-  positionRepositoryLink();
+  positionTitleControl();
 }
 window.visualViewport?.addEventListener('resize', fitVisibleViewport);
 window.visualViewport?.addEventListener('scroll', fitVisibleViewport);
@@ -349,16 +393,22 @@ window[__APP_BRIDGE__ + "Browser"] = {
   size: () => {fit.fit(); return {width: terminal.cols, height: terminal.rows};},
   toolbar: json => installToolbar(JSON.parse(json)),
   write: text => terminal.write(text), run, cancelRun, edit, file, download, copy, status,
+  hover: clickable => terminalScreen.classList.toggle('clickable', clickable),
+  about: showAbout,
   repositoryLinkEnabled: enabled => {
-    if (repositoryLinkEnabled === enabled) return;
-    repositoryLinkEnabled = enabled;
-    positionRepositoryLink();
+    if (aboutTriggerEnabled === enabled) return;
+    aboutTriggerEnabled = enabled;
+    positionTitleControl();
   },
   load: () => {if (location.hash.startsWith("#session=")) return location.href;if (volatileSession !== undefined) return volatileSession; try {return localStorage.getItem(sessionKey);} catch (error) {status(`Storage unavailable: ${error}`); return null;}},
   save: text => {volatileSession = text; try {localStorage.setItem(sessionKey, text); return '';} catch (error) {status(`Session could not be saved: ${error}`); return String(error);}},
   ready: () => {running = true; status(''); resize(); refocus();},
   stopped: () => {running = false; for (const slot of slots.keys()) cancelRun(slot); status('Session stopped. Reload the page to continue.');},
-  screen: () => Array.from({length: terminal.buffer.active.length}, (_, i) => terminal.buffer.active.getLine(i)?.translateToString(true) || '').join('\n'),
+  screen: () => {
+    const buffer = terminal.buffer.active;
+    return Array.from({length: terminal.rows}, (_, i) =>
+      buffer.getLine(buffer.viewportY + i)?.translateToString(true) || '').join('\n');
+  },
 };
 try {
   const go = new Go();

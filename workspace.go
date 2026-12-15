@@ -76,6 +76,50 @@ func controlStart(width int) int {
 	return width - 3 - (2*len(paneControls) - 1)
 }
 
+// sideCloseColumn is relative to the first cell inside the sidebar border.
+func sideCloseColumn(width int) int { return max(0, width-9) }
+
+// outputHeading places the visible labels for drawing and pointer hit testing.
+func (d Definition) outputHeading(slot, count, width int, format string, phone bool,
+	visit func(x int, label, action string),
+) {
+	start := controlStart(width)
+	controls := !phone && start >= 0
+	limit := width - 2
+	if controls {
+		limit = start - 1
+	}
+	x := 0
+	add := func(label, action string) {
+		if x < limit {
+			visit(x, ansi.Truncate(label, limit-x, ""), action)
+		}
+		x += ansi.StringWidth(label) + 1
+	}
+	name := fmt.Sprintf("OUTPUT-%d", slot+1)
+	if phone {
+		add("["+name+" ▾]", "output")
+	} else {
+		add(name, "")
+	}
+	add("["+format+" ▾]", "format")
+	if d.hasOutputOptions() {
+		add("[Options]", "pane-config")
+	}
+	if controls {
+		for i := range len(paneControls) {
+			key := paneControls[i]
+			label, action := string(key), ""
+			if d.paneControlEnabled(key, count) {
+				action = label
+			} else {
+				label = Muted(label)
+			}
+			visit(start+2*i, label, action)
+		}
+	}
+}
+
 // FocusOrder lists keyboard targets in visual order. A modal sidebar captures focus.
 func (d Definition) FocusOrder(count, active int, browser, phone, sidebar, modal bool) []Focus {
 	var targets []Focus
@@ -99,6 +143,9 @@ func (d Definition) FocusOrder(count, active int, browser, phone, sidebar, modal
 				}
 			}
 		}
+	}
+	if !browser {
+		targets = append(targets, Focus{Kind: "title"})
 	}
 	for _, action := range d.HeaderActions(browser) {
 		targets = append(targets, Focus{Kind: action.Action})
@@ -173,18 +220,19 @@ type WorkspaceView struct {
 	Status, Hint                     string
 	Notice                           Notice
 	PriorityStatus                   bool
+	hover                            Focus
 }
 
 func (w WorkspaceView) Render() string {
 	c := NewCanvas(w.Width, w.Height)
-	c.Put(0, 0, Title(w.Definition.Title))
+	c.Put(0, 0, styledTitle(w.Definition.Title, w.hover.Kind == "title" || w.Focus.Kind == "title"))
 	noticeX := w.Definition.header(w.Browser, func(x int, label, action string) {
-		c.Put(x, 0, Button(label, w.Focus.Kind == action))
+		c.Put(x, 0, button(label, w.Focus.Kind == action, w.hover == (Focus{Kind: action})))
 	})
 	headerWidth := w.Width
 	if !w.Browser && headerWidth > 0 {
 		headerWidth--
-		c.Put(headerWidth, 0, Button("X", w.Focus.Kind == "quit"))
+		c.Put(headerWidth, 0, button("X", w.Focus.Kind == "quit", w.hover.Kind == "quit"))
 	}
 	headerNotice := w.Notice.Text != "" && noticeX+ansi.StringWidth(w.Notice.Text) <= headerWidth
 	if headerNotice {
@@ -193,32 +241,21 @@ func (w WorkspaceView) Render() string {
 	pane := func(p PaneView, title string, focused bool) {
 		c.Frame(p.Rect, title, Scrollbar(p.Body, p.Rect.W-2, p.Rect.H-3, p.Offset, p.Lines), focused, w.Maximized)
 	}
-	pane(w.Input, "INPUT  "+Button("[Clear]", false), w.Focus.Kind == "input")
+	pane(w.Input, "INPUT  "+button("[Clear]", false, w.hover.Kind == "clear"), w.Focus.Kind == "input")
 	for i, p := range w.Outputs {
-		name := fmt.Sprintf("OUTPUT-%d", i+1)
-		if w.Phone {
-			name = Button("["+name+" ▾]", w.Focus == (Focus{"output", i}))
-		}
-		title := name + " " + Button("["+p.Format+" ▾]", w.Focus == (Focus{"format", i}))
-		if w.Definition.hasOutputOptions() {
-			title += " " + Button("[Options]", w.Focus == (Focus{"pane-config", i}))
-		}
-		if start := controlStart(p.Rect.W); !w.Phone && start >= 0 {
-			title = ansi.Truncate(title, max(0, start-1), "")
-			title += strings.Repeat(" ", start-ansi.StringWidth(title))
-			for j := range len(paneControls) {
-				k := paneControls[j]
-				if j > 0 {
-					title += " "
+		var title strings.Builder
+		end := 0
+		w.Definition.outputHeading(i, len(w.Outputs), p.Rect.W, p.Format, w.Phone,
+			func(x int, label, action string) {
+				title.WriteString(strings.Repeat(" ", x-end))
+				end = x + ansi.StringWidth(label)
+				if action != "" {
+					target := Focus{action, i}
+					label = button(label, w.Focus == target, w.hover == target)
 				}
-				if w.Definition.paneControlEnabled(k, len(w.Outputs)) {
-					title += Button(string(k), w.Focus == (Focus{string(k), i}))
-				} else {
-					title += Muted(string(k))
-				}
-			}
-		}
-		pane(p, title, w.Active == i && w.Focus.Kind != "input" && w.Focus.Kind != "side")
+				title.WriteString(label)
+			})
+		pane(p, title.String(), w.Active == i && w.Focus.Kind != "input" && w.Focus.Kind != "side")
 	}
 	if s := w.Side; s.Rect.W > 0 && s.Scroll != nil {
 		rows := s.Rows
@@ -238,7 +275,8 @@ func (w WorkspaceView) Render() string {
 		scroll = max(0, min(scroll, len(rows)-h))
 		*s.Scroll = scroll
 		title = ansi.Truncate(title, max(0, s.Rect.W-10), "")
-		title += strings.Repeat(" ", max(0, s.Rect.W-9-ansi.StringWidth(title))) + Button("[Close]", false)
+		title += strings.Repeat(" ", sideCloseColumn(s.Rect.W)-ansi.StringWidth(title)) +
+			button("[Close]", false, w.hover.Kind == "close-side")
 		pane(PaneView{Rect: s.Rect, Body: strings.Join(rows[scroll:min(len(rows), scroll+h)], "\n"), Offset: scroll, Lines: len(rows)}, title, w.Focus.Kind == "side")
 	}
 	status := StatusText(w.Status)
@@ -261,7 +299,12 @@ func (w WorkspaceView) Render() string {
 }
 
 func Title(text string) string {
-	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("45")).Render(text)
+	return styledTitle(text, false)
+}
+
+func styledTitle(text string, hovered bool) string {
+	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("45")).
+		Underline(hovered).Render(text)
 }
 
 func StatusText(text string) string {

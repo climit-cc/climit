@@ -22,6 +22,8 @@ type BrowserHost struct {
 	Size             func() (int, int)
 	InputArea        func(x, y, width, height int, focused bool)
 	RepositoryLink   func(enabled bool)
+	Hover            func(clickable bool)
+	About            func(title, description, repository string)
 	ShareLoaded      func(string)
 	ShareBase        func() string
 	PhoneOrientation func() string
@@ -45,6 +47,8 @@ type browserEditResult struct {
 
 func (w *Workspace) browserAction(a BrowserAction) Command {
 	switch a.Name {
+	case "about":
+		return w.action("title")
 	case "copy":
 		text := w.Input.Value()
 		if w.Focus.Kind != "input" {

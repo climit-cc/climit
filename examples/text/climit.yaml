@@ -4,6 +4,11 @@ climit: v0.2.0
 # Application name displayed in the TUI and used as the session version key.
 title: text
 
+# Description shown when opening About from the title.
+about: |
+  Edit text and compare transformations side by side.
+  Try uppercase, reverse, split, or rainbow on the same input.
+
 # Initial workspace layout ID.
 layout: grid
 
@@ -64,7 +69,7 @@ copy-fields: {Plugins: [plugins]}
 
 # Browser page, browser worker, and links used by the terminal TUI.
 site:
-  # Source repository link used by the application title.
+  # Source repository link shown in About.
   repository-url: https://github.com/climit-cc/climit
 
   # Browser page title.

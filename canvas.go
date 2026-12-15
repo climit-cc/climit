@@ -66,11 +66,15 @@ func (c *Canvas) Frame(r Rect, title, body string, focused, maximized bool) {
 }
 
 func Button(label string, focused bool) string {
+	return button(label, focused, false)
+}
+
+func button(label string, focused, hovered bool) string {
 	style := lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
 	if focused {
 		style = style.Background(lipgloss.Color("24")).Foreground(lipgloss.Color("230"))
 	}
-	return style.Render(label)
+	return style.Underline(hovered).Render(label)
 }
 
 func Scrollbar(body string, width, height, offset, total int) string {

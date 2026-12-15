@@ -84,7 +84,10 @@ func Run(def climit.Definition, decode func(string, func(string)) ([]byte, error
 		InputArea: func(x, y, width, height int, focused bool) {
 			host.Call("inputArea", x, y, width, height, focused)
 		},
-		RepositoryLink:   func(enabled bool) { host.Call("repositoryLinkEnabled", enabled) },
+		RepositoryLink: func(enabled bool) { host.Call("repositoryLinkEnabled", enabled) },
+		About: func(title, description, repository string) {
+			host.Call("about", title, description, repository)
+		},
 		ShareLoaded:      func(link string) { host.Call("shareLoaded", link) },
 		ShareBase:        func() string { return host.Call("shareBase").String() },
 		PhoneOrientation: func() string { return host.Call("phoneOrientation").String() },
@@ -134,6 +137,9 @@ func Run(def climit.Definition, decode func(string, func(string)) ([]byte, error
 		},
 		Download: func(name, text string) error { host.Call("download", name, text); return nil },
 		Copy:     func(text string) error { _, err := await(host.Call("copy", text)); return err },
+	}
+	if host.Get("hover").Type() == js.TypeFunction {
+		services.Hover = func(clickable bool) { host.Call("hover", clickable) }
 	}
 	var program *climit.BrowserScreen
 	start := func() {

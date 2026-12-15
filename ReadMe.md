@@ -124,6 +124,22 @@ This loader supports definition versions from `v0.2.0` inclusive to
 definition.
 Existing unversioned definitions still use the legacy flat keys.
 
+The title opens an About dialog in both the terminal and browser.
+Set `about` in `climit.yaml` to describe what the workspace does.
+The dialog links to climit.cc and includes a project link when
+`site.repository-url` is configured.
+
+## Website
+
+The website source lives in `www/`.
+Run `make serve` to preview the homepage and its text CLI demo.
+`make site` builds the same site into `.cache/website/site` for deployment.
+Run `make publish` to build and publish to `origin/gh-pages`.
+In GitHub Pages settings, select **Deploy from a branch**, then select
+`gh-pages` and `/(root)`.
+The first publication includes `www/CNAME` for `climit.cc`.
+Later publications preserve the domain configured on the Pages branch.
+
 ## Releasing CLImit
 
 Run `make release v=0.2.0` from `main` with release credentials.
@@ -137,9 +153,12 @@ An existing local tag on the current branch is reused at its original commit.
 
 [The text CLI](examples/text) uses an embedded definition for its terminal
 and browser interfaces. Run it from this repository with Go 1.26 or later.
+`make example-serve` builds and serves the browser example at
+`http://127.0.0.1:8000/`.
+`make clean` removes its saved terminal session, `.text.yaml`.
 
 ```sh
-go run ./examples/text/cmd --tui
+make example-run
 printf 'hello there\n' | go run ./examples/text/cmd --upper
 go test ./...
 ```

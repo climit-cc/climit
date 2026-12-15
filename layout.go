@@ -22,7 +22,35 @@ type Layout struct {
 
 type gridShape struct {
 	width, height int
-	columns, rows int
+	count         int
+	columns       int
+	previous      map[int]int
+}
+
+func gridRows(count, columns int) int {
+	return (count + columns - 1) / columns
+}
+
+func (g *gridShape) chooseColumns(width, height, count int) int {
+	if g == nil {
+		return ChooseGridColumns(width, height, count, 1)
+	}
+	if g.previous == nil || g.width != width || g.height != height {
+		*g = gridShape{width: width, height: height, previous: make(map[int]int)}
+	}
+	columns := g.previous[count]
+	// Fill an empty cell on addition. On removal, restore the grid last
+	// used for the smaller count at these dimensions.
+	if count > g.count && g.columns > 0 &&
+		gridRows(count, g.columns) == gridRows(g.count, g.columns) {
+		columns = g.columns
+	}
+	if columns == 0 {
+		columns = ChooseGridColumns(width, height, count, 1)
+	}
+	g.previous[count] = columns
+	g.count, g.columns = count, columns
+	return columns
 }
 
 // GridColumns chooses readable cells with a terminal-cell aspect ratio of 2.5.
@@ -34,7 +62,7 @@ func GridColumns(width, height, count int) int {
 func ChooseGridColumns(width, height, count, reserved int) int {
 	best, unused, score := 0, count, math.Inf(1)
 	for cols := 1; cols <= count; cols++ {
-		rows := (count + cols - 1) / cols
+		rows := gridRows(count, cols)
 		cw, ch := width/(cols+reserved), height/rows
 		if cw < 28 || ch < 6 {
 			continue
@@ -144,14 +172,7 @@ func arrange(options LayoutOptions, grid *gridShape) (result Layout) {
 			area := r
 			cols := 0
 			if layout == "grid" {
-				// Keep the grid while the output count needs the same rows.
-				if grid != nil && grid.width == r.W && grid.height == r.H &&
-					grid.columns > 0 &&
-					(options.Count+grid.columns-1)/grid.columns == grid.rows {
-					cols = grid.columns
-				} else {
-					cols = ChooseGridColumns(r.W, r.H, options.Count, 1)
-				}
+				cols = grid.chooseColumns(r.W, r.H, options.Count)
 				if cols == 0 {
 					result.Single = true
 					break
@@ -172,10 +193,7 @@ func arrange(options LayoutOptions, grid *gridShape) (result Layout) {
 				result.Single = true
 				break
 			}
-			rows := (options.Count + cols - 1) / cols
-			if layout == "grid" && grid != nil {
-				*grid = gridShape{width: r.W, height: r.H, columns: cols, rows: rows}
-			}
+			rows := gridRows(options.Count, cols)
 			for i := 0; i < options.Count; i++ {
 				x, y := i%cols, i/cols
 				left, right := x*area.W/cols, (x+1)*area.W/cols

@@ -3,9 +3,10 @@ import {test, expect} from '../../../.cache/web/node_modules/@playwright/test/in
 const screen = page => page.evaluate(() => window.textBrowser.screen());
 const action = (page, name, text = '') => page.evaluate(([name, text]) => window.textAction(name, text), [name, text]);
 const key = (page, text) => page.evaluate(text => window.textInput(text), text);
-const sessionKey = 'text:/text/:session';
+const tuiPath = process.env.TEXT_TUI_PATH || '/text/';
+const sessionKey = `text:${tuiPath}:session`;
 async function open(page) {
-  await page.goto('/text/');
+  await page.goto(tuiPath);
   await expect.poll(() => page.evaluate(() => window.textBrowser?.screen() || '')).toContain('OUTPUT-1');
 }
 async function editSession(page, source) {
@@ -131,6 +132,25 @@ test('six-pane focus and mouse buttons use the shared TUI', async ({page}) => {
   await expect.poll(() => screen(page)).toContain('Shortcut keys:');
 });
 
+test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
+  await open(page);
+  const terminalScreen = page.locator('.xterm-screen');
+  const labels = terminalScreen.locator('.xterm-rows');
+  for (const name of ['[Help]', '[Clear]', '[Uppercase ▾]']) {
+    const label = labels.getByText(name, {exact: true});
+    await label.hover();
+    await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
+    await expect(label).toHaveCSS('text-decoration-line', 'underline');
+  }
+  const body = labels.getByText('THERE ONCE WAS A SNAIL WHO WROTE CODE', {exact: true});
+  await body.hover();
+  await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
+  await labels.getByText('[Help]', {exact: true}).hover();
+  await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
+  await page.getByRole('navigation').getByRole('link', {name: 'CLImit'}).hover();
+  await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
+});
+
 test('portrait panes and full-screen options close button', async ({page}) => {
   await page.setViewportSize({width: 390, height: 844});
   await open(page);
@@ -139,14 +159,7 @@ test('portrait panes and full-screen options close button', async ({page}) => {
   await page.getByRole('button', {name: 'Option settings', exact: true}).click();
   await expect.poll(() => screen(page)).toMatch(/OPTIONS(?: OUTPUT-\d)? +\[Close\]/);
   await expect.poll(() => screen(page)).not.toContain('OUTPUT-1');
-  const target = await page.evaluate(() => {
-    const rect = document.querySelector('.xterm-screen').getBoundingClientRect();
-    const measure = document.querySelector('.xterm-char-measure-element');
-    const cell = measure.getBoundingClientRect();
-    const column = window.textBrowser.screen().split('\n')[2].indexOf('[Close]');
-    return {x: rect.left + (column + 3) * cell.width / measure.textContent.length, y: rect.top + 2.5 * cell.height};
-  });
-  await page.mouse.click(target.x, target.y);
+  await page.locator('.xterm-rows').getByText('[Close]', {exact: true}).click();
   await expect.poll(() => screen(page)).toContain('INPUT');
   await expect.poll(() => screen(page)).toContain('OUTPUT-1');
   await expect.poll(() => screen(page)).not.toContain('[Close]');
@@ -176,27 +189,49 @@ test('portrait panes and full-screen options close button', async ({page}) => {
   await expect.poll(() => screen(page)).toContain('OUTPUT-2');
 });
 
-test('repository title opens the build repository in a new tab', async ({page}) => {
+test('the CLImit toolbar link opens the homepage in a new tab', async ({page}) => {
+  await page.context().route('https://climit.cc/', route =>
+    route.fulfill({body: '<title>CLImit</title>', contentType: 'text/html'}));
+  await open(page);
+  const tuiURL = page.url();
+  const link = page.getByRole('navigation').getByRole('link', {name: 'CLImit'});
+  const opened = page.waitForEvent('popup');
+  await link.click();
+  const popup = await opened;
+  await expect(popup).toHaveURL('https://climit.cc/');
+  await expect(page).toHaveURL(tuiURL);
+  await popup.close();
+});
+
+test('the title opens About and the project link opens in a new tab', async ({page}) => {
   await page.context().route('https://github.com/**', route => route.fulfill({body: '<title>Repository</title>', contentType: 'text/html'}));
   await open(page);
-  const link = page.getByRole('link', {name: 'text repository'});
-  await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute('href', /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/);
-  const destination = await link.getAttribute('href');
+  const trigger = page.getByRole('button', {name: 'About text'});
+  await trigger.click();
+  const dialog = page.getByRole('dialog', {name: "About 'text':"});
+  await expect(dialog).toContainText('Edit text and compare transformations side by side.');
+  await expect(dialog.getByRole('link', {name: 'Visit climit.cc'}))
+    .toHaveAttribute('href', 'https://climit.cc/');
+  const link = dialog.getByRole('link', {name: 'Project repository'});
+  const destination = 'https://github.com/climit-cc/climit';
+  await expect(link).toHaveAttribute('href', destination);
   const opened = page.waitForEvent('popup');
   await link.click();
   const popup = await opened;
   await popup.waitForLoadState();
   expect(popup.url()).toBe(destination);
-  await expect.poll(() => screen(page)).toContain('OUTPUT-1');
   await popup.close();
+  await page.bringToFront();
+  await dialog.getByRole('button', {name: 'Close'}).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => screen(page)).toContain('OUTPUT-1');
 });
 
 test('mobile viewport keeps toolbar and terminal header visible', async ({browser}) => {
   const context = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
   const page = await context.newPage();
   try {
-    await page.goto('http://127.0.0.1:8017/text/');
+    await page.goto(new URL(tuiPath, 'http://127.0.0.1:8017').href);
     await expect.poll(() => screen(page)).toContain('OUTPUT-1');
     const inputTarget = await page.locator('.xterm-screen').boundingBox();
     await page.touchscreen.tap(inputTarget.x + 80, inputTarget.y + 60);
@@ -204,7 +239,8 @@ test('mobile viewport keeps toolbar and terminal header visible', async ({browse
     await page.evaluate(() => window.scrollTo(0, 100));
     await expect.poll(() => page.locator('header').evaluate(el => el.getBoundingClientRect().top >= window.visualViewport.offsetTop)).toBe(true);
     await expect(page.getByRole('button', {name: 'Help', exact: true})).toBeInViewport();
-    await expect(page.getByRole('link', {name: 'text repository'})).toBeInViewport();
+    await expect(page.getByRole('button', {name: 'About text'})).toBeInViewport();
+    await expect(page.getByRole('navigation').getByRole('link', {name: 'CLImit'})).toBeInViewport();
     await page.setViewportSize({width: 390, height: 420});
     await page.locator('.xterm-helper-textarea').evaluate(el => {
       el.style.top = '2000px';

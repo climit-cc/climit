@@ -49,6 +49,76 @@ func TestStartupInputStartsAtFirstLine(t *testing.T) {
 	}
 }
 
+func TestHeaderHoverDoesNotActivateControls(t *testing.T) {
+	w := fixture(t)
+	w.PanePending = true
+	var column int
+	for w.Definition.HeaderHit(false, column) != "help" {
+		column++
+		if column == w.Width {
+			t.Fatal("Help button is missing")
+		}
+	}
+	hover := event.Pointer{Kind: event.Motion, X: column}
+	before := w.Screen().Content
+	w.Handle(hover)
+	after := w.Screen().Content
+	if before == after || climit.PlainText(before) != climit.PlainText(after) {
+		t.Fatal("hover should only change the button styling")
+	}
+	if !w.PanePending || w.Sidebar != "" {
+		t.Fatal("hover changed the pending pane shortcut or opened Help")
+	}
+	w.Handle(event.Blur{})
+	if w.Screen().Content != before {
+		t.Fatal("terminal focus loss left the hover active")
+	}
+	w.Settings.Mouse = false
+	w.Handle(hover)
+	if w.Screen().Content != before {
+		t.Fatal("hover changed the screen with mouse disabled")
+	}
+}
+
+func TestOutputHeadingHover(t *testing.T) {
+	w := fixture(t)
+	w.Settings.Count = 2
+	before := w.Screen().Content
+	first := w.Panes[0].Rect
+	second := w.Panes[1].Rect
+	for _, pane := range []climit.Rect{first, second} {
+		y := pane.Y + 1
+		row := strings.Split(climit.PlainText(before), "\n")[y]
+		heading := string([]rune(row)[pane.X : pane.X+pane.W])
+		for _, label := range []string{" ▾]", "[Options]", "<", ">", "+", "X"} {
+			start := strings.Index(heading, label)
+			if start < 0 {
+				t.Fatalf("missing %q in output heading %q", label, heading)
+			}
+			x := pane.X + climit.DisplayWidth(heading[:start])
+			w.Handle(event.Pointer{Kind: event.Motion, X: x, Y: y})
+			after := w.Screen().Content
+			if after == before || climit.PlainText(after) != climit.PlainText(before) {
+				t.Fatalf("hovering %q should only change its styling", label)
+			}
+			w.Handle(event.Pointer{Kind: event.Motion, X: x, Y: y + 1})
+			if w.Screen().Content != before {
+				t.Fatalf("moving away from %q should clear the hover", label)
+			}
+		}
+	}
+	if w.Focus.Kind != "input" || w.Active != 0 || w.Menu != "" || w.Sidebar != "" {
+		t.Fatal("hover changed focus or opened a panel")
+	}
+	w.Settings.Count = 1
+	before = w.Screen().Content
+	r := w.Panes[0].Rect
+	w.Handle(event.Pointer{Kind: event.Motion, X: r.X + r.W - 3, Y: r.Y + 1})
+	if w.Screen().Content != before {
+		t.Fatal("disabled remove button responds to hover")
+	}
+}
+
 func TestEditorReturnRestoresMouse(t *testing.T) {
 	for _, kind := range []string{"input unchanged", "input changed", "input failed", "input missing", "config valid", "config invalid", "config failed"} {
 		t.Run(kind, func(t *testing.T) {

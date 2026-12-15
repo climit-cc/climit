@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/climit-cc/climit/event"
 )
 
@@ -30,10 +31,41 @@ type Screen struct {
 	Mouse   bool
 }
 
-type programModel struct{ Controller }
+type programModel struct {
+	Controller
+	pointer *terminalPointer
+}
+
+type terminalPointer struct {
+	hovered     func() bool
+	hand, reset string
+	pending     string
+	shown, used bool
+}
+
+func (p *terminalPointer) update(msg tea.Msg) tea.Cmd {
+	// Let Bubble Tea write one shape change before queuing another.
+	if raw, ok := msg.(tea.RawMsg); ok && raw.Msg == p.pending {
+		p.pending = ""
+	}
+	hovered := p.hovered()
+	if p.pending != "" || hovered == p.shown {
+		return nil
+	}
+	p.shown, p.used = hovered, true
+	p.pending = p.reset
+	if hovered {
+		p.pending = p.hand
+	}
+	return tea.Raw(p.pending)
+}
 
 func (m programModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return m, event.ToCommand(m.Handle(event.Decode(msg)))
+	cmd := event.ToCommand(m.Handle(event.Decode(msg)))
+	if m.pointer != nil {
+		cmd = tea.Batch(cmd, m.pointer.update(msg))
+	}
+	return m, cmd
 }
 
 func (m programModel) Init() tea.Cmd { return event.ToCommand(m.Controller.Init()) }
@@ -44,6 +76,10 @@ func (m programModel) View() tea.View {
 	view.AltScreen = true
 	if screen.Mouse {
 		view.MouseMode = tea.MouseModeCellMotion
+		if m.pointer != nil {
+			view.MouseMode = tea.MouseModeAllMotion
+			view.ReportFocus = true
+		}
 	}
 	return view
 }
@@ -54,7 +90,24 @@ func RunTerminal(controller Controller) error {
 		return fmt.Errorf("TUI requires a controlling terminal: %w", err)
 	}
 	defer tty.Close()
-	_, err = tea.NewProgram(programModel{controller}, tea.WithInput(tty), tea.WithOutput(tty)).Run()
+	model := programModel{Controller: controller}
+	if hover, ok := controller.(interface{ pointerHovered() bool }); ok {
+		hand, reset := "pointer", ""
+		if os.Getenv("XTERM_VERSION") != "" {
+			hand, reset = "hand2", "xterm"
+		}
+		model.pointer = &terminalPointer{
+			hovered: hover.pointerHovered,
+			hand:    ansi.SetPointerShape(hand),
+			reset:   ansi.SetPointerShape(reset),
+		}
+		defer func() {
+			if model.pointer.used {
+				_, _ = io.WriteString(tty, model.pointer.reset)
+			}
+		}()
+	}
+	_, err = tea.NewProgram(model, tea.WithInput(tty), tea.WithOutput(tty)).Run()
 	return err
 }
 
@@ -69,7 +122,7 @@ func (s *BrowserScreen) Run() error {
 func (s *BrowserScreen) Send(msg any) { s.program.Send(event.Native(msg)) }
 
 func NewBrowserScreen(controller Controller, input io.Reader, output io.Writer, width, height int) *BrowserScreen {
-	return &BrowserScreen{tea.NewProgram(programModel{controller}, tea.WithInput(input), tea.WithOutput(output),
+	return &BrowserScreen{tea.NewProgram(programModel{Controller: controller}, tea.WithInput(input), tea.WithOutput(output),
 		tea.WithoutSignalHandler(), tea.WithColorProfile(colorprofile.TrueColor),
 		tea.WithEnvironment([]string{"TERM=xterm-256color", "COLORTERM=truecolor"}), tea.WithWindowSize(width, height))}
 }

@@ -3,11 +3,7 @@
 
 package climit
 
-import (
-	"fmt"
-
-	"github.com/climit-cc/climit/event"
-)
+import "github.com/climit-cc/climit/event"
 
 // Bindings supplies the application's named commands and settings controls.
 // Header buttons and shortcuts use the same action IDs.
@@ -65,9 +61,7 @@ func (w *Workspace) action(name string) Command {
 			return w.EditSettings()
 		}
 	case "title":
-		if !w.Browser && w.RepositoryURL != "" {
-			return w.OpenURL(w.RepositoryURL, OpenBrowser)
-		}
+		w.openAbout()
 	case "web":
 		if w.Bindings.ShareSession != nil {
 			return w.OpenWeb()
@@ -233,6 +227,69 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 	return w.ReadPane(k, w.changed)
 }
 
+func (w *Workspace) headerActionAt(x int) string {
+	if !w.Browser && x == w.Width-1 {
+		return "quit"
+	}
+	return w.Definition.HeaderHit(w.Browser, x)
+}
+
+func (w *Workspace) inputClearAt(x, y int) bool {
+	r := w.InputRect
+	return r.H >= 3 && y == r.Y+1 && x >= r.X+8 && x < min(r.X+15, r.X+r.W-1)
+}
+
+func (w *Workspace) sideCloseAt(x, y int) bool {
+	r := w.SideRect
+	column := r.X + 1 + sideCloseColumn(r.W)
+	return w.Sidebar != "" && r.H >= 3 && y == r.Y+1 &&
+		x >= column && x < min(column+len("[Close]"), r.X+r.W-1)
+}
+
+func (w *Workspace) outputActionAt(slot, x, y int) string {
+	r := w.Panes[slot].Rect
+	if r.H < 3 || y != r.Y+1 || !r.Contains(x, y) {
+		return ""
+	}
+	column := x - r.X - 1
+	format := w.Definition.Formats[w.Bindings.Format(slot)].Label
+	hit := ""
+	w.Definition.outputHeading(slot, w.Settings.Count, r.W, format,
+		w.PhoneOrientation() != "", func(x int, label, action string) {
+			if column >= x && column < x+DisplayWidth(label) {
+				hit = action
+			}
+		})
+	return hit
+}
+
+func (w *Workspace) hoverAction(v event.Pointer) Focus {
+	if v.Button != event.NoButton || !w.Settings.Mouse || w.Menu != "" ||
+		w.Modal != "" || w.Transfer != nil || w.Invalid != "" || w.Editing ||
+		(w.Sidebar != "" && w.SideOverlay() && !w.SideRect.Contains(v.X, v.Y)) {
+		return Focus{}
+	}
+	if v.Y == 0 && v.X >= 0 && v.X < w.Width {
+		return Focus{Kind: w.headerActionAt(v.X)}
+	}
+	if w.sideCloseAt(v.X, v.Y) {
+		return Focus{Kind: "close-side"}
+	}
+	if !w.SideRect.Contains(v.X, v.Y) {
+		if w.inputClearAt(v.X, v.Y) {
+			return Focus{Kind: "clear"}
+		}
+		for i := range w.Settings.Count {
+			if action := w.outputActionAt(i, v.X, v.Y); action != "" {
+				return Focus{action, i}
+			}
+		}
+	}
+	return Focus{}
+}
+
+func (w *Workspace) pointerHovered() bool { return w.hover.Kind != "" && w.Settings.Mouse }
+
 func (w *Workspace) HandlePointer(v event.Pointer) Command {
 	if !w.Settings.Mouse {
 		return nil
@@ -266,13 +323,10 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 		return nil
 	}
 	if v.Y == 0 {
-		if !w.Browser && v.X == w.Width-1 {
-			return w.action("quit")
-		}
-		return w.action(w.Definition.HeaderHit(w.Browser, v.X))
+		return w.action(w.headerActionAt(v.X))
 	}
 	side := w.SideRect
-	if w.Sidebar != "" && v.Y == side.Y+1 && v.X >= side.X+side.W-8 && v.X < side.X+side.W-1 {
+	if w.sideCloseAt(v.X, v.Y) {
 		w.dismissSide()
 		return nil
 	}
@@ -287,7 +341,7 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 	}
 	input := w.InputRect
 	if input.Contains(v.X, v.Y) {
-		if v.Y == input.Y+1 && v.X >= input.X+8 && v.X < input.X+15 {
+		if w.inputClearAt(v.X, v.Y) {
 			return w.action("clear")
 		}
 		w.SetFocus(Focus{Kind: "input"})
@@ -295,40 +349,12 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 		return nil
 	}
 	for i := range w.Settings.Count {
-		r := w.Panes[i].Rect
-		if !r.Contains(v.X, v.Y) {
+		if !w.Panes[i].Rect.Contains(v.X, v.Y) {
 			continue
 		}
 		w.SetFocus(Focus{"output", i})
-		if v.Y != r.Y+1 {
-			return nil
-		}
-		x := v.X - r.X - 1
-		if start := controlStart(r.W); w.PhoneOrientation() == "" && start >= 0 && x >= start {
-			pos := x - start
-			if pos%2 == 0 && pos/2 < len(paneControls) {
-				key := paneControls[pos/2]
-				if w.Definition.paneControlEnabled(key, w.Settings.Count) {
-					return w.action(string(key))
-				}
-			}
-			return nil
-		}
-		label := fmt.Sprintf("OUTPUT-%d", i+1)
-		if w.PhoneOrientation() != "" {
-			label = "[" + label + " ▾]"
-			if x >= 0 && x < DisplayWidth(label) {
-				return w.action("output")
-			}
-		}
-		x -= DisplayWidth(label) + 1
-		format := w.Definition.Formats[w.Bindings.Format(i)].Label
-		width := DisplayWidth("[" + format + " ▾]")
-		if x >= 0 && x < width {
-			return w.action("format")
-		}
-		if w.Definition.hasOutputOptions() && x > width && x < width+1+len("[Options]") {
-			return w.action("pane-config")
+		if action := w.outputActionAt(i, v.X, v.Y); action != "" {
+			return w.action(action)
 		}
 		return nil
 	}

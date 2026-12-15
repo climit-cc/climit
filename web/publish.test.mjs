@@ -17,10 +17,12 @@ test('Pages publishing preserves history and CNAME and rejects failures', async 
     await fs.writeFile(path.join(root, 'source'), 'source'); git(root, 'add', '.'); git(root, 'commit', '-qm', 'Initial source for test');
     git(root, 'remote', 'add', 'origin', remote);
     for (const file of ['index.html', 'ui.wasm', 'worker.wasm', '.nojekyll', 'stale.js']) await fs.writeFile(path.join(site, file), file);
+    await fs.writeFile(path.join(site, 'CNAME'), 'default.example.invalid\n');
     const initial = git(root, 'rev-parse', 'HEAD');
     await publish({root, site});
+    assert.equal(git(remote, 'show', 'gh-pages:CNAME'), 'default.example.invalid');
     const first = git(remote, 'rev-parse', 'gh-pages');
-    assert.equal(await publish({root, site}), 'Site is unchanged');
+    assert.equal(await publish({root, site}), 'Site is unchanged\nhttps://default.example.invalid/');
     const checkout = path.join(dir, 'pages'); git(dir, 'clone', '-q', '-b', 'gh-pages', remote, checkout);
     git(checkout, 'config', 'user.name', 'Pages Test'); git(checkout, 'config', 'user.email', 'pages@example.invalid');
     await fs.writeFile(path.join(checkout, 'CNAME'), 'yaml.example.invalid');

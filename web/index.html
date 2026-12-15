@@ -11,12 +11,26 @@
   <header>
     <nav aria-label="CLI actions">
       <div id="actions" class="nav-group"></div>
+      <a class="climit-brand" href="https://climit.cc/" target="_blank"
+        rel="noopener noreferrer">CLImit</a>
     </nav>
     <span id="status" role="status">Loading CLI...</span>
   </header>
   <main id="terminal" aria-label="{{terminalLabel}}"></main>
-  <a id="repository-link" target="_blank" rel="noopener noreferrer"
-    aria-label="{{appName}} repository" title="Open {{appName}} repository" hidden>{{appName}}</a>
+  <button id="about-trigger" type="button"
+    aria-haspopup="dialog" aria-controls="about-dialog" hidden></button>
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <div class="about-heading">
+      <h2 id="about-title"></h2>
+      <form method="dialog"><button autofocus>Close</button></form>
+    </div>
+    <p id="about-description"></p>
+    <div class="about-links">
+      <a id="about-repository" target="_blank" rel="noopener noreferrer"
+        hidden>Project repository</a>
+      <a href="https://climit.cc/" target="_blank" rel="noopener noreferrer">Visit climit.cc</a>
+    </div>
+  </dialog>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <div class="help-heading">
       <h2 id="help-title">{{guideTitle}}</h2>

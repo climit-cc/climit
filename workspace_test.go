@@ -189,6 +189,44 @@ func TestGridAdditionFillsEmptyCell(t *testing.T) {
 	if w.Settings.Count != 10 || w.Panes[9].Rect.W == 0 || w.InputRect == input {
 		t.Fatal("grid did not reflow to fit the tenth output")
 	}
+	w.action("X")
+	w.arrange()
+	if w.Settings.Count != 9 || w.InputRect != input || w.Panes[8].Rect != empty {
+		t.Fatal("removing the tenth output did not restore the nine-output grid")
+	}
+}
+
+func TestGridRestoresFourOutputsAfterRemoval(t *testing.T) {
+	w := layoutWorkspace()
+	w.Width, w.Height = 174, 45
+	w.Settings.Count = 4
+	w.arrange()
+	input := w.InputRect
+	var outputs [4]Rect
+	for i := range outputs {
+		outputs[i] = w.Panes[i].Rect
+	}
+	if outputs[2].Y <= outputs[0].Y || outputs[2].X != outputs[0].X {
+		t.Fatal("expected a two-by-two output grid")
+	}
+
+	w.SetFocus(Focus{Kind: "output", Slot: 3})
+	w.action("+")
+	w.arrange()
+	if w.Settings.Count != 5 || w.Panes[2].Rect.Y != outputs[0].Y {
+		t.Fatal("expected the five-output grid to have three columns")
+	}
+
+	w.action("X")
+	w.arrange()
+	if w.Settings.Count != 4 || w.InputRect != input {
+		t.Fatal("removing the fifth output did not restore the input pane width")
+	}
+	for i, want := range outputs {
+		if got := w.Panes[i].Rect; got != want {
+			t.Fatalf("output %d rectangle = %+v, want %+v", i+1, got, want)
+		}
+	}
 }
 
 func TestMaximizePaneRestoresLayout(t *testing.T) {

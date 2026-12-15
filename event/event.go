@@ -19,6 +19,7 @@ type (
 	Paste   struct{ Content string }
 	Size    struct{ Width, Height int }
 	Resume  struct{}
+	Blur    struct{}
 	Pointer struct {
 		X, Y   int
 		Button tea.MouseButton
@@ -36,6 +37,7 @@ const (
 )
 
 const (
+	NoButton  = tea.MouseNone
 	Left      = tea.MouseLeft
 	WheelDown = tea.MouseWheelDown
 	WheelUp   = tea.MouseWheelUp
@@ -56,6 +58,8 @@ func Decode(msg any) any {
 		return Size{v.Width, v.Height}
 	case tea.ResumeMsg:
 		return Resume{}
+	case tea.BlurMsg:
+		return Blur{}
 	case tea.MouseMsg:
 		m := v.Mouse()
 		kind := Press

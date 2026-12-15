@@ -40,18 +40,23 @@ export async function publish({root, site, remote = 'origin', subpath = ''}) {
       git(directory, ['fetch', '-q', 'destination', 'refs/heads/gh-pages']);
       git(directory, ['checkout', '-q', '--detach', 'FETCH_HEAD']);
     } else git(directory, ['checkout', '-q', '--orphan', 'gh-pages']);
-    for (const name of await fs.readdir(directory)) {
+    const previousFiles = await fs.readdir(directory);
+    for (const name of previousFiles) {
       if (name !== '.git' && name !== 'CNAME') await fs.rm(path.join(directory, name), {recursive: true, force: true});
     }
     // A static build never contains credentials, sessions, or source files.
     async function copyArtifacts(source, target) {
       for (const name of await fs.readdir(source)) {
-        if (name === '.git' || (source === site && name === 'CNAME')) {
+        if (name === '.git') {
           throw new Error(`Unexpected build artifact: ${name}`);
         }
         const file = path.join(source, name);
         const destination = path.join(target, name);
         const stat = await fs.lstat(file);
+        if (source === site && name === 'CNAME') {
+          if (!stat.isFile()) throw new Error('Expected a regular CNAME file');
+          if (previousFiles.includes(name)) continue;
+        }
         if (stat.isDirectory()) {
           await fs.mkdir(destination);
           await copyArtifacts(file, destination);
@@ -82,6 +87,7 @@ export async function publish({root, site, remote = 'origin', subpath = ''}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = process.cwd();
-  try {console.log(await publish({root, site: path.join(root, '.cache/web/site'), remote: process.env.PAGES_REMOTE || 'origin', subpath: process.env.PAGES_SUBPATH}));}
+  const site = path.resolve(root, process.argv[2] || '.cache/web/site');
+  try {console.log(await publish({root, site, remote: process.env.PAGES_REMOTE || 'origin', subpath: process.env.PAGES_SUBPATH}));}
   catch (error) {console.error(error.message); process.exitCode = 1;}
 }

@@ -138,6 +138,7 @@ type Workspace struct {
 	InputArea                func(int, int, int, int, bool)
 	RepositoryLink           func(bool)
 	Modal, ModalTitle        string
+	about                    *aboutDialog
 	copyGeneration           int
 	Bindings                 Bindings
 	Definition               *Definition
@@ -146,6 +147,7 @@ type Workspace struct {
 	Panes                    []Pane
 	Active                   int
 	Focus                    Focus
+	hover                    Focus
 	Sidebar, WorkspaceFocus  string
 	Width, Height            int
 	InputRect, SideRect      Rect
@@ -344,7 +346,8 @@ func (w *Workspace) View(format func(int) string) WorkspaceView {
 	v := WorkspaceView{
 		Definition: w.Definition, Width: w.Width, Height: w.Height, Active: w.Active, Focus: w.Focus, Phone: w.PhoneOrientation() != "", Browser: w.Browser,
 		Maximized: w.Maximized, Status: w.Status, Notice: w.Notice, PriorityStatus: w.PanePending || w.QuitPending,
-		Hint: "Use Mouse or Tab key to navigate. Ctrl-H for Help.",
+		hover: w.hover,
+		Hint:  "Use Mouse or Tab key to navigate. Ctrl-H for Help.",
 	}
 	if hint := w.Definition.StatusHint; hint != nil {
 		v.Hint = strings.Join(strings.Fields(*hint), " ")
