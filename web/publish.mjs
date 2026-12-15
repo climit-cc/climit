@@ -12,11 +12,13 @@ export function pagesURL(remote, cname = '') {
   return `https://${owner.toLowerCase()}.github.io/${repo.toLowerCase() === `${owner.toLowerCase()}.github.io` ? '' : repo + '/'}`;
 }
 
-export async function publish({root, site, remote = 'origin'}) {
+export async function publish({root, site, remote = 'origin', subpath = ''}) {
   const git = (cwd, args, env = {}) => execFileSync('git', args, {
     cwd, encoding: 'utf8', env: {...process.env, ...env},
   }).trim();
-  for (const name of ['index.html', 'ui.wasm', 'worker.wasm', '.nojekyll']) await fs.access(path.join(site, name));
+  if (subpath && !/^[a-z0-9][a-z0-9-]*$/i.test(subpath)) throw new Error('Invalid Pages subdirectory');
+  for (const name of ['index.html', '.nojekyll']) await fs.access(path.join(site, name));
+  for (const name of ['index.html', 'ui.wasm', 'worker.wasm']) await fs.access(path.join(site, subpath, name));
   const url = git(root, ['remote', 'get-url', remote]);
   // Resolve identities in the source repository, including environment and
   // conditional configuration, before entering the temporary checkout.
@@ -42,16 +44,30 @@ export async function publish({root, site, remote = 'origin'}) {
       if (name !== '.git' && name !== 'CNAME') await fs.rm(path.join(directory, name), {recursive: true, force: true});
     }
     // A static build never contains credentials, sessions, or source files.
-    for (const name of await fs.readdir(site)) {
-      if (name === '.git' || name === 'CNAME') throw new Error(`Unexpected build artifact: ${name}`);
-      const file = path.join(site, name);
-      if (!(await fs.lstat(file)).isFile()) throw new Error(`Expected a regular build artifact: ${name}`);
-      await fs.copyFile(file, path.join(directory, name));
+    async function copyArtifacts(source, target) {
+      for (const name of await fs.readdir(source)) {
+        if (name === '.git' || (source === site && name === 'CNAME')) {
+          throw new Error(`Unexpected build artifact: ${name}`);
+        }
+        const file = path.join(source, name);
+        const destination = path.join(target, name);
+        const stat = await fs.lstat(file);
+        if (stat.isDirectory()) {
+          await fs.mkdir(destination);
+          await copyArtifacts(file, destination);
+        } else if (stat.isFile()) {
+          await fs.copyFile(file, destination);
+        } else {
+          throw new Error(`Expected a regular build artifact: ${name}`);
+        }
+      }
     }
+    await copyArtifacts(site, directory);
     let cname = '';
     try {cname = await fs.readFile(path.join(directory, 'CNAME'), 'utf8');}
     catch (error) {if (error.code !== 'ENOENT') throw error;}
-    const publishedURL = pagesURL(url, cname);
+    const baseURL = pagesURL(url, cname);
+    const publishedURL = baseURL && subpath ? new URL(subpath + '/', baseURL).href : baseURL;
     const report = message => publishedURL ? `${message}\n${publishedURL}` : message;
     git(directory, ['add', '--all']);
     if (!git(directory, ['diff', '--cached', '--name-only'])) return report('Site is unchanged');
@@ -66,6 +82,6 @@ export async function publish({root, site, remote = 'origin'}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = process.cwd();
-  try {console.log(await publish({root, site: path.join(root, '.cache/web/site'), remote: process.env.PAGES_REMOTE || 'origin'}));}
+  try {console.log(await publish({root, site: path.join(root, '.cache/web/site'), remote: process.env.PAGES_REMOTE || 'origin', subpath: process.env.PAGES_SUBPATH}));}
   catch (error) {console.error(error.message); process.exitCode = 1;}
 }

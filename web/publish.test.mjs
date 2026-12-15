@@ -26,11 +26,23 @@ test('Pages publishing preserves history and CNAME and rejects failures', async 
     await fs.writeFile(path.join(checkout, 'CNAME'), 'yaml.example.invalid');
     git(checkout, 'add', 'CNAME'); git(checkout, 'commit', '-qm', 'Configure test custom domain'); git(checkout, 'push', '-q');
     await fs.rm(path.join(site, 'stale.js')); await fs.writeFile(path.join(site, 'index.html'), 'updated');
-    assert.match(await publish({root, site}), /\nhttps:\/\/yaml\.example\.invalid\/$/);
-    assert.equal(await publish({root, site}), 'Site is unchanged\nhttps://yaml.example.invalid/');
+    await fs.mkdir(path.join(site, 'tui'));
+    for (const name of ['ui.wasm', 'worker.wasm']) {
+      await fs.rename(path.join(site, name), path.join(site, 'tui', name));
+    }
+    await fs.copyFile(path.join(site, 'index.html'), path.join(site, 'tui/index.html'));
+    const nested = {root, site, subpath: 'tui'};
+    assert.match(await publish(nested), /\nhttps:\/\/yaml\.example\.invalid\/tui\/$/);
+    assert.equal(await publish(nested), 'Site is unchanged\nhttps://yaml.example.invalid/tui/');
     assert.equal(git(remote, 'show', 'gh-pages:CNAME'), 'yaml.example.invalid');
     assert.equal(git(remote, 'show', 'gh-pages:index.html'), 'updated');
     assert.throws(() => git(remote, 'show', 'gh-pages:stale.js'));
+    assert.throws(() => git(remote, 'show', 'gh-pages:ui.wasm'));
+    assert.equal(git(remote, 'show', 'gh-pages:tui/ui.wasm'), 'ui.wasm');
+    const link = path.join(site, 'tui/link');
+    await fs.symlink('../index.html', link);
+    await assert.rejects(publish(nested), /Expected a regular build artifact/);
+    await fs.unlink(link);
     git(remote, 'merge-base', '--is-ancestor', first, 'gh-pages');
     assert.equal(git(root, 'rev-parse', 'HEAD'), initial); assert.equal(git(root, 'status', '--porcelain'), '');
     await assert.rejects(publish({root, site, remote: 'missing'}));
@@ -38,7 +50,7 @@ test('Pages publishing preserves history and CNAME and rejects failures', async 
     const hook = path.join(remote, 'hooks/pre-receive');
     await fs.writeFile(hook, '#!/bin/sh\nexit 1\n', {mode: 0o755});
     await fs.writeFile(path.join(site, 'index.html'), 'rejected');
-    await assert.rejects(publish({root, site}));
+    await assert.rejects(publish(nested));
     assert.equal(git(remote, 'show', 'gh-pages:index.html'), 'updated');
   } finally {await fs.rm(dir, {recursive: true, force: true});}
 });
