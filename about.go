@@ -1,4 +1,4 @@
-// Copyright 2026 The CLImit Contributors
+// Copyright 2026 The CLImiT Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 package climit
@@ -24,7 +24,7 @@ func (w *Workspace) openAbout() {
 	title := "About '" + w.Definition.Title + "':"
 	description := strings.TrimSpace(w.Definition.About)
 	if description == "" {
-		description = "Edit input and compare command outputs in this CLImit workspace."
+		description = "Edit input and compare command outputs in this CLImiT workspace."
 	}
 	repository := strings.TrimSpace(w.RepositoryURL)
 	if u, err := url.Parse(repository); err != nil || u.Hostname() == "" ||

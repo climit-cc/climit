@@ -50,3 +50,7 @@ release: export CLIMIT_RELEASE_ALLOW_BRANCH = $(a)
 release: export CLIMIT_RELEASE_DRY_RUN = $(d)
 release: $(if $(filter 1,$(d)),,$(GO) $(GH))
 	bash util/release "$(GO)" "$(GH)"
+
+release-check: export CLIMIT_RELEASE_VERSION = $(v)
+release-check: $(GO)
+	bash util/release-check "$(GO)"

@@ -1,4 +1,4 @@
-// Copyright 2026 The CLImit Contributors
+// Copyright 2026 The CLImiT Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 package climit
@@ -46,7 +46,7 @@ func TestAboutFromTerminalTitle(t *testing.T) {
 	w.Handle(event.Pointer{Kind: event.Press, Button: event.Left})
 	content = PlainText(w.Screen().Content)
 	if strings.Contains(content, "[Project repository]") ||
-		!strings.Contains(content, "this CLImit workspace") ||
+		!strings.Contains(content, "this CLImiT workspace") ||
 		!strings.Contains(content, "[Visit climit.cc]") {
 		t.Fatal("About dialog did not handle missing configuration")
 	}

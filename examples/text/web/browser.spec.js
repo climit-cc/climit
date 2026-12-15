@@ -147,7 +147,7 @@ test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
   await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
   await labels.getByText('[Help]', {exact: true}).hover();
   await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
-  await page.getByRole('navigation').getByRole('link', {name: 'CLImit'}).hover();
+  await page.getByRole('navigation').getByRole('link', {name: 'CLImiT'}).hover();
   await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
 });
 
@@ -189,12 +189,12 @@ test('portrait panes and full-screen options close button', async ({page}) => {
   await expect.poll(() => screen(page)).toContain('OUTPUT-2');
 });
 
-test('the CLImit toolbar link opens the homepage in a new tab', async ({page}) => {
+test('the CLImiT toolbar link opens the homepage in a new tab', async ({page}) => {
   await page.context().route('https://climit.cc/', route =>
-    route.fulfill({body: '<title>CLImit</title>', contentType: 'text/html'}));
+    route.fulfill({body: '<title>CLImiT</title>', contentType: 'text/html'}));
   await open(page);
   const tuiURL = page.url();
-  const link = page.getByRole('navigation').getByRole('link', {name: 'CLImit'});
+  const link = page.getByRole('navigation').getByRole('link', {name: 'CLImiT'});
   const opened = page.waitForEvent('popup');
   await link.click();
   const popup = await opened;
@@ -240,7 +240,7 @@ test('mobile viewport keeps toolbar and terminal header visible', async ({browse
     await expect.poll(() => page.locator('header').evaluate(el => el.getBoundingClientRect().top >= window.visualViewport.offsetTop)).toBe(true);
     await expect(page.getByRole('button', {name: 'Help', exact: true})).toBeInViewport();
     await expect(page.getByRole('button', {name: 'About text'})).toBeInViewport();
-    await expect(page.getByRole('navigation').getByRole('link', {name: 'CLImit'})).toBeInViewport();
+    await expect(page.getByRole('navigation').getByRole('link', {name: 'CLImiT'})).toBeInViewport();
     await page.setViewportSize({width: 390, height: 420});
     await page.locator('.xterm-helper-textarea').evaluate(el => {
       el.style.top = '2000px';

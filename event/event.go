@@ -1,4 +1,4 @@
-// Copyright 2026 The CLImit Contributors
+// Copyright 2026 The CLImiT Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // Package event describes input to a terminal or browser controller.

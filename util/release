@@ -38,7 +38,7 @@ else
   commit=$(git rev-parse HEAD)
 fi
 
-printf 'Release CLImit %s from %s (%s)\n' "$tag" "$branch" "$commit"
+printf 'Release CLImiT %s from %s (%s)\n' "$tag" "$branch" "$commit"
 if [[ ${CLIMIT_RELEASE_DRY_RUN:-} == 1 ]]; then
   exit 0
 fi
@@ -50,9 +50,9 @@ git archive "$commit" | tar -x -C "$source_dir"
 GOWORK=off "$1" -C "$source_dir" test -mod=readonly ./...
 
 if [[ $existing_tag == false ]]; then
-  git tag -a "$tag" "$commit" -m "Release CLImit $tag"
+  git tag -a "$tag" "$commit" -m "Release CLImiT $tag"
 fi
 git -c push.followTags=false push origin "$ref"
 if ! "$2" release view "$tag" >/dev/null 2>&1; then
-  "$2" release create "$tag" --verify-tag --title "CLImit $tag" --generate-notes
+  "$2" release create "$tag" --verify-tag --title "CLImiT $tag" --generate-notes
 fi

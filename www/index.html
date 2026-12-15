@@ -3,32 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CLImit | Give your Go CLI a live workspace</title>
+  <title>CLImiT | Your CLI made into Tui</title>
   <meta name="description" content="Add an input editor and live output panes to a Go CLI, in the terminal and the browser.">
   <link rel="canonical" href="https://climit.cc/">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <header class="shell masthead">
-    <a class="wordmark" href="./">CLImit<span aria-hidden="true">_</span></a>
+    <a class="wordmark" href="./">CLImiT<span aria-hidden="true">_</span></a>
     <nav aria-label="Site navigation">
       <a href="#quickstart">Quickstart</a>
       <a href="#projects">Projects</a>
-      <a href="https://github.com/climit-cc/climit">GitHub ↗</a>
+      <a class="github-link" href="https://github.com/climit-cc/climit" target="_blank"
+        rel="noopener noreferrer" aria-label="GitHub repository">
+        <svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656
+            0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062
+            .625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281
+            .765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687
+            .218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203
+            0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954
+            v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03
+            16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031
+            a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25
+            c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609
+            -.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187
+            0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655
+            1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/>
+        </svg>
+      </a>
     </nav>
   </header>
   <main class="shell">
     <section class="hero" aria-labelledby="title">
       <div>
-        <h1 id="title">Give your Go CLI a live workspace.</h1>
-        <p>Edit input and compare outputs side by side, in the terminal and the browser. Describe your command’s options and output formats in YAML.</p>
+        <h1 id="title">Your <span>CLI</span> <span>m</span>ade <span>i</span>nto <span>T</span>ui.</h1>
+        <p>Give your Go CLI an input editor and live output panes, in the terminal and the browser. Configure options and output formats in YAML.</p>
         <div class="actions">
           <a class="button primary" href="./tui/">Try the CLI TUI <span aria-hidden="true">↗</span></a>
           <a class="button" href="https://github.com/climit-cc/climit#readme">Read the integration guide</a>
         </div>
       </div>
       <figure class="preview">
-        <img src="./assets/text-tui.png" width="980" height="540" alt="The CLImit text demo with editable input and live uppercase, reverse, split, and rainbow output panes">
+        <img src="./assets/text-tui.png" width="980" height="540" alt="The CLImiT text demo with editable input and live uppercase, reverse, split, and rainbow output panes">
         <figcaption><a href="./tui/">Text CLI demo <span aria-hidden="true">↗</span></a></figcaption>
       </figure>
     </section>
@@ -65,7 +82,7 @@ formats:
     </section>
 
     <section id="projects" class="projects" aria-labelledby="projects-title">
-      <h2 id="projects-title">Built with CLImit</h2>
+      <h2 id="projects-title">Built with CLImiT</h2>
       <div class="project-grid">
         <article><h3>go-yaml</h3><p>Compare YAML, JSON, tokens, events, and nodes.</p><a href="https://yaml.github.io/go-yaml/">Open the TUI ↗</a><a href="https://github.com/yaml/go-yaml">Source</a></article>
         <article><h3>YAMLScript</h3><p>Follow a program from parse events to compiled Clojure.</p><a href="https://github.com/yaml/yamlscript">Source ↗</a></article>
@@ -73,6 +90,6 @@ formats:
       </div>
     </section>
   </main>
-  <footer class="shell footer"><span>CLImit · CLI Made Into Tui</span><a href="https://github.com/climit-cc/climit/blob/main/LICENSE">Apache 2.0 license</a></footer>
+  <footer class="shell footer"><span>CLImiT</span><a href="https://github.com/climit-cc/climit/blob/main/LICENSE">Apache 2.0 license</a></footer>
 </body>
 </html>

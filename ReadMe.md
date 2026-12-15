@@ -1,6 +1,6 @@
-# CLImit
+# CLImiT
 
-CLImit stands for **CLI Made Into Tui**.
+Your **CLI made into Tui**.
 [Project homepage](https://climit.cc)
 
 Add an input editor and live output panes to an existing Go command.
@@ -118,7 +118,7 @@ flags, and whether command previews place the output format last.
 
 The top-level `climit` key identifies the release that introduced the
 definition format used by the file. Keep it at that version when editing the
-file with a newer release of CLImit.
+file with a newer release of CLImiT.
 This loader supports definition versions from `v0.2.0` inclusive to
 `v0.3.0` exclusive and checks the marker before validating the rest of the
 definition.
@@ -140,14 +140,19 @@ In GitHub Pages settings, select **Deploy from a branch**, then select
 The first publication includes `www/CNAME` for `climit.cc`.
 Later publications preserve the domain configured on the Pages branch.
 
-## Releasing CLImit
+## Releasing CLImiT
 
-Run `make release v=0.2.0` from `main` with release credentials.
+Run `make release v=0.2.2` from a clean `main` with release credentials.
 Use `a=1` to release from the current branch, or `d=1` to preview the
 version and commit.
 The target tests the tagged source, publishes the tag to `origin`, and
 creates a GitHub release.
 An existing local tag on the current branch is reused at its original commit.
+
+Run `make release-check v=0.2.1` to check whether the public Go module proxy
+can serve that version.
+The check uses a fresh module cache and verifies the download against Go's
+public checksum database.
 
 ## Running a complete example
 

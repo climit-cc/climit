@@ -1,4 +1,4 @@
-// Copyright 2026 The CLImit Contributors
+// Copyright 2026 The CLImiT Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 // Command site-config reads the browser page settings from a workspace definition.
