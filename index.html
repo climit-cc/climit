@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLImit | Give your Go CLI a live workspace</title>
+  <meta name="description" content="Add an input editor and live output panes to a Go CLI, in the terminal and the browser.">
+  <link rel="canonical" href="https://climit.cc/">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="shell masthead">
+    <a class="wordmark" href="./">CLImit<span aria-hidden="true">_</span></a>
+    <nav aria-label="Site navigation">
+      <a href="#quickstart">Quickstart</a>
+      <a href="#projects">Projects</a>
+      <a href="https://github.com/climit-cc/climit">GitHub ↗</a>
+    </nav>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="title">
+      <div>
+        <h1 id="title">Give your Go CLI a live workspace.</h1>
+        <p>Edit input and compare outputs side by side, in the terminal and the browser. Describe your command’s options and output formats in YAML.</p>
+        <div class="actions">
+          <a class="button primary" href="./tui/">Try the CLI TUI <span aria-hidden="true">↗</span></a>
+          <a class="button" href="https://github.com/climit-cc/climit#readme">Read the integration guide</a>
+        </div>
+      </div>
+      <figure class="preview">
+        <img src="./assets/text-tui.png" width="980" height="540" alt="The CLImit text demo with editable input and live uppercase, reverse, split, and rainbow output panes">
+        <figcaption><a href="./tui/">Text CLI demo <span aria-hidden="true">↗</span></a></figcaption>
+      </figure>
+    </section>
+
+    <section id="quickstart" class="quickstart" aria-labelledby="quickstart-title">
+      <div class="section-heading">
+        <h2 id="quickstart-title">Add it to your CLI</h2>
+        <p>Embed a definition and call <code>climit.Run</code> from your interactive entry point. Each pane runs your executable with its selected arguments and sends the input on stdin.</p>
+      </div>
+      <div class="code-grid">
+        <figure class="code-card"><figcaption>Go entry point</figcaption><pre><code>import (
+    _ "embed"
+    "github.com/climit-cc/climit"
+)
+
+//go:embed climit.yaml
+var definition []byte
+
+func interactive() error {
+    return climit.Run(definition)
+}</code></pre></figure>
+        <figure class="code-card"><figcaption>climit.yaml</figcaption><pre><code>climit: v0.2.0
+title: count
+layout: columns
+split: {min: 0.2, default: 0.5, max: 0.8}
+live: true
+max-outputs: 2
+outputs: [lines, words]
+formats:
+- {id: lines, label: Lines, flag: --lines}
+- {id: words, label: Words, flag: --words}</code></pre></figure>
+      </div>
+      <a class="text-link" href="https://github.com/climit-cc/climit/tree/main/examples/text">See the complete text CLI example ↗</a>
+    </section>
+
+    <section id="projects" class="projects" aria-labelledby="projects-title">
+      <h2 id="projects-title">Built with CLImit</h2>
+      <div class="project-grid">
+        <article><h3>go-yaml</h3><p>Compare YAML, JSON, tokens, events, and nodes.</p><a href="https://yaml.github.io/go-yaml/">Open the TUI ↗</a><a href="https://github.com/yaml/go-yaml">Source</a></article>
+        <article><h3>YAMLScript</h3><p>Follow a program from parse events to compiled Clojure.</p><a href="https://github.com/yaml/yamlscript">Source ↗</a></article>
+        <article><h3>YAMLStar</h3><p>Inspect YAML representations and compare parser plugins.</p><a href="https://yamlstar.org/yaml/">Open the TUI ↗</a><a href="https://github.com/yaml/yamlstar">Source</a></article>
+      </div>
+    </section>
+  </main>
+  <footer class="shell footer"><span>CLImit · CLI Made Into Tui</span><a href="https://github.com/climit-cc/climit/blob/main/LICENSE">Apache 2.0 license</a></footer>
+</body>
+</html>
