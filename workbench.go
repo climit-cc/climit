@@ -152,6 +152,7 @@ type Workspace struct {
 	Active                   int
 	Focus                    Focus
 	hover                    Focus
+	hoverTip                 hoverTip
 	Sidebar, WorkspaceFocus  string
 	Width, Height            int
 	InputRect, SideRect      Rect
@@ -239,7 +240,7 @@ func (w *Workspace) SetFocus(f Focus) {
 	case "input":
 		w.WorkspaceFocus = "input"
 		w.Input.Focus()
-	case "undo", "redo", "clear":
+	case "insert-tab", "undo", "redo", "clear":
 		w.WorkspaceFocus = "input"
 	case "output", "format", "pane-config", "<", ">", "+", "X":
 		w.WorkspaceFocus = "output"
@@ -368,6 +369,9 @@ func (w *Workspace) View(format func(int) string) WorkspaceView {
 	}
 	if hint := w.Definition.StatusHint; hint != nil {
 		v.Hint = strings.Join(strings.Fields(*hint), " ")
+	}
+	if w.hoverTip.ready {
+		v.hoverTip = w.hoverTip.text
 	}
 	if w.PanePending {
 		v.Status = fmt.Sprintf("Focus pane: 0 INPUT, 1-%d OUTPUT; Esc cancels", min(9, w.Definition.MaxOutputs))

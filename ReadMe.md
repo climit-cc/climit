@@ -129,7 +129,8 @@ Set `about` in `climit.yaml` to describe what the workspace does.
 The dialog links to climit.cc and includes a project link when
 `site.repository-url` is configured.
 
-The input pane has Undo, Redo, and Clear controls in its upper-right corner.
+The input pane has Insert Tab (`[⟶]`), Undo, Redo, and Clear controls in its
+upper-right corner.
 Hold Undo or Redo to step through several edits.
 Choose Auto, ASCII, or Unicode under Options → Input icons.
 Auto uses `[↶] [↷] [×]` when the terminal confirms

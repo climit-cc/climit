@@ -163,18 +163,19 @@ func (w *Workspace) Handle(msg any) Command {
 	}
 	switch v := msg.(type) {
 	case event.Pointer:
-		if action := w.heldHistory.action; action != "" &&
-			(v.Kind != event.Motion || v.Button != event.Left ||
-				w.inputActionAt(v.X, v.Y) != action) {
-			w.heldHistory.action = ""
+		if action := w.heldHistory.action; action != "" {
+			hit, enabled := w.inputActionAt(v.X, v.Y)
+			if v.Kind != event.Motion || v.Button != event.Left || !enabled || hit != action {
+				w.heldHistory.action = ""
+			}
 		}
 		if v.Kind == event.Motion {
-			w.hover = w.hoverAction(v)
-			return nil
+			target, enabled := w.hoverAction(v)
+			return w.setHover(target, enabled, buttonTips[target.Kind])
 		}
-		w.hover = Focus{}
+		w.setHover(Focus{}, false, "")
 	case event.Key, event.Paste, event.Size, event.Resume, event.Blur, BrowserAction:
-		w.hover = Focus{}
+		w.setHover(Focus{}, false, "")
 		w.heldHistory.action = ""
 	}
 	if k, ok := msg.(event.Key); ok && w.Definition != nil && slices.Contains(w.Definition.IgnoredKeys, k.String()) {
@@ -260,6 +261,11 @@ func (w *Workspace) handleEvent(msg any) Command {
 		}
 	case NoticeTick:
 		return w.Notice.Advance(v)
+	case hoverTipTick:
+		if uint64(v) == w.hoverTip.generation {
+			w.hoverTip.ready = true
+		}
+		return nil
 	case historyRepeatTick:
 		return w.repeatHistory(v)
 	case confirmNoticeTick:

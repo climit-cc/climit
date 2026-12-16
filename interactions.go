@@ -96,10 +96,13 @@ func (w *Workspace) action(name string) Command {
 		w.OpenSide("help")
 	case "pane":
 		w.PanePending = true
-	case "tab":
+	case "tab", "insert-tab":
+		if name == "insert-tab" {
+			w.SetFocus(Focus{Kind: "input"})
+		}
 		if w.Focus.Kind == "input" {
 			w.Input.InsertString("\t")
-			return Batch(w.changed(), w.Notice.Show("Tab inserted"))
+			return w.changed()
 		}
 	case "insert":
 		if w.Focus.Kind == "output" {
@@ -259,19 +262,19 @@ func (w *Workspace) headerActionAt(x int) string {
 	return w.Definition.HeaderHit(w.Browser, x)
 }
 
-func (w *Workspace) inputActionAt(x, y int) string {
+func (w *Workspace) inputActionAt(x, y int) (string, bool) {
 	r := w.InputRect
 	if r.H < 3 || y != r.Y+1 || !r.Contains(x, y) {
-		return ""
+		return "", false
 	}
 	column := x - r.X - 1
-	hit := ""
-	w.inputControls().each(r.W, func(x int, label, action string, enabled bool) {
-		if enabled && column >= x && column < x+DisplayWidth(label) {
-			hit = action
+	hit, enabled := "", false
+	w.inputControls().each(r.W, func(x int, label, action string, active bool) {
+		if column >= x && column < x+DisplayWidth(label) {
+			hit, enabled = action, active
 		}
 	})
-	return hit
+	return hit, enabled
 }
 
 func (w *Workspace) sideCloseAt(x, y int) bool {
@@ -281,46 +284,47 @@ func (w *Workspace) sideCloseAt(x, y int) bool {
 		x >= column && x < min(column+len("[Close]"), r.X+r.W-1)
 }
 
-func (w *Workspace) outputActionAt(slot, x, y int) string {
+func (w *Workspace) outputActionAt(slot, x, y int) (string, bool) {
 	r := w.Panes[slot].Rect
 	if r.H < 3 || y != r.Y+1 || !r.Contains(x, y) {
-		return ""
+		return "", false
 	}
 	column := x - r.X - 1
 	format := w.Definition.Formats[w.Bindings.Format(slot)].Label
-	hit := ""
+	hit, enabled := "", false
 	w.Definition.outputHeading(slot, w.Settings.Count, r.W, format,
-		w.PhoneOrientation() != "", func(x int, label, action string) {
+		w.PhoneOrientation() != "", func(x int, label, action string, active bool) {
 			if column >= x && column < x+DisplayWidth(label) {
-				hit = action
+				hit, enabled = action, active
 			}
 		})
-	return hit
+	return hit, enabled
 }
 
-func (w *Workspace) hoverAction(v event.Pointer) Focus {
+func (w *Workspace) hoverAction(v event.Pointer) (Focus, bool) {
 	if v.Button != event.NoButton || !w.Settings.Mouse || w.Menu != "" ||
 		w.Modal != "" || w.Transfer != nil || w.Invalid != "" || w.Editing ||
 		(w.Sidebar != "" && w.SideOverlay() && !w.SideRect.Contains(v.X, v.Y)) {
-		return Focus{}
+		return Focus{}, false
 	}
 	if v.Y == 0 && v.X >= 0 && v.X < w.Width {
-		return Focus{Kind: w.headerActionAt(v.X)}
+		action := w.headerActionAt(v.X)
+		return Focus{Kind: action}, action != ""
 	}
 	if w.sideCloseAt(v.X, v.Y) {
-		return Focus{Kind: "close-side"}
+		return Focus{Kind: "close-side"}, true
 	}
 	if !w.SideRect.Contains(v.X, v.Y) {
-		if action := w.inputActionAt(v.X, v.Y); action != "" {
-			return Focus{Kind: action}
+		if action, enabled := w.inputActionAt(v.X, v.Y); action != "" {
+			return Focus{Kind: action}, enabled
 		}
 		for i := range w.Settings.Count {
-			if action := w.outputActionAt(i, v.X, v.Y); action != "" {
-				return Focus{action, i}
+			if action, enabled := w.outputActionAt(i, v.X, v.Y); action != "" {
+				return Focus{action, i}, enabled
 			}
 		}
 	}
-	return Focus{}
+	return Focus{}, false
 }
 
 func (w *Workspace) pointerHovered() bool { return w.hover.Kind != "" && w.Settings.Mouse }
@@ -376,7 +380,7 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 	}
 	input := w.InputRect
 	if input.Contains(v.X, v.Y) {
-		if action := w.inputActionAt(v.X, v.Y); action != "" {
+		if action, enabled := w.inputActionAt(v.X, v.Y); enabled {
 			return w.pressInputButton(action)
 		}
 		w.SetFocus(Focus{Kind: "input"})
@@ -388,7 +392,7 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 			continue
 		}
 		w.SetFocus(Focus{"output", i})
-		if action := w.outputActionAt(i, v.X, v.Y); action != "" {
+		if action, enabled := w.outputActionAt(i, v.X, v.Y); enabled {
 			return w.action(action)
 		}
 		return nil

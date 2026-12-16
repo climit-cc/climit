@@ -71,7 +71,7 @@ function clearHover(force = false) {
   hoverColumn = hoverRow = -1;
   input(`\x1b[<35;${terminal.cols + 1};${terminal.rows + 1}M`);
 }
-terminalScreen.addEventListener('pointermove', event => {
+function reportHover(event) {
   if (!running || event.pointerType !== 'mouse' || event.buttons) return;
   const rect = terminalScreen.getBoundingClientRect();
   const col = Math.floor((event.clientX - rect.left) * terminal.cols / rect.width);
@@ -84,9 +84,12 @@ terminalScreen.addEventListener('pointermove', event => {
   hoverColumn = col;
   hoverRow = row;
   input(`\x1b[<35;${col + 1};${row + 1}M`);
-});
-terminalScreen.addEventListener('pointerleave', event => clearHover(event.buttons !== 0));
-terminalScreen.addEventListener('pointercancel', () => clearHover(true));
+}
+for (const element of [terminalScreen, aboutTrigger]) {
+  element.addEventListener('pointermove', reportHover);
+  element.addEventListener('pointerleave', event => clearHover(event.buttons !== 0));
+  element.addEventListener('pointercancel', () => clearHover(true));
+}
 window.addEventListener('blur', () => clearHover(true));
 terminalScreen.addEventListener('pointerdown', () => {hoverColumn = hoverRow = -1;});
 const touchDevice = () => matchMedia('(pointer: coarse)').matches;

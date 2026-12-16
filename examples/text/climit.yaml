@@ -291,7 +291,3 @@ toolbar:
 - label: Show CLI command
   key: s
   icon: command
-- label: Insert tab
-  key: t
-  icon: tab
-  input-only: true

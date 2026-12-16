@@ -154,11 +154,33 @@ test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
   await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
 });
 
+test('main TUI hover tips wait and appear in the top bar', async ({page}) => {
+  await open(page);
+  const labels = page.locator('.xterm-rows');
+  const top = async () => (await screen(page)).split('\n')[0];
+  await labels.getByText('[X]', {exact: true}).hover();
+  await page.waitForTimeout(500);
+  expect(await top()).not.toContain('Clear input');
+  await expect.poll(top).toContain('Clear input');
+  await labels.getByText('[Options]', {exact: true}).first().hover();
+  await expect.poll(top).not.toContain('Clear input');
+  await expect.poll(top).toContain('Open workspace options');
+  await labels.getByText('[Options]', {exact: true}).nth(1).hover();
+  await expect.poll(top).toContain('Open options for this output pane');
+  await labels.getByText('[Uppercase ▾]', {exact: true}).hover();
+  await expect.poll(top).toContain('Select an output format');
+  await page.getByRole('button', {name: 'About text', exact: true}).hover();
+  await expect.poll(top).toContain('About this application');
+  await labels.getByText('[>]', {exact: true}).hover();
+  await expect.poll(top).toContain('Redo. Hold to repeat (inactive)');
+  await expect(page.locator('.xterm-screen')).not.toHaveCSS('cursor', 'pointer');
+});
+
 test('input controls clear, undo, and redo', async ({page}) => {
   await open(page);
   const labels = page.locator('.xterm-rows');
   const title = async () => (await screen(page)).split('\n').find(row => row.includes('INPUT'));
-  await expect.poll(title).toMatch(/INPUT +\[<\] \[>\] \[X\] │/);
+  await expect.poll(title).toMatch(/INPUT +\[⟶\] \[<\] \[>\] \[X\] │/);
   await labels.getByText('[X]', {exact: true}).click();
   await expect.poll(() => screen(page)).not.toContain('There once was a snail');
   await labels.getByText('[<]', {exact: true}).click();

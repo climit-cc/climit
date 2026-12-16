@@ -96,14 +96,14 @@ func (w *Workspace) inputControls() inputControls {
 
 // each places complete buttons against the right edge of the input pane.
 func (c inputControls) each(width int, visit func(x int, label, action string, enabled bool)) {
-	labels := [...]string{"[<]", "[>]", "[X]"}
+	labels := [...]string{"[⟶]", "[<]", "[>]", "[X]"}
 	if c.unicode {
 		for i, glyph := range inputGlyphs {
-			labels[i] = "[" + string(glyph) + "]"
+			labels[i+1] = "[" + string(glyph) + "]"
 		}
 	}
-	actions := [...]string{"undo", "redo", "clear"}
-	enabled := [...]bool{c.undo, c.redo, true}
+	actions := [...]string{"insert-tab", "undo", "redo", "clear"}
+	enabled := [...]bool{true, c.undo, c.redo, true}
 	x := width - 3 - ansi.StringWidth(strings.Join(labels[:], " "))
 	for i, label := range labels {
 		if x > len(inputTitle) {
@@ -115,7 +115,7 @@ func (c inputControls) each(width int, visit func(x int, label, action string, e
 
 // outputHeading places the visible labels for drawing and pointer hit testing.
 func (d Definition) outputHeading(slot, count, width int, format string, phone bool,
-	visit func(x int, label, action string),
+	visit func(x int, label, action string, enabled bool),
 ) {
 	start := controlStart(width)
 	controls := !phone && start >= 0
@@ -126,7 +126,7 @@ func (d Definition) outputHeading(slot, count, width int, format string, phone b
 	x := 0
 	add := func(label, action string) {
 		if x < limit {
-			visit(x, ansi.Truncate(label, limit-x, ""), action)
+			visit(x, ansi.Truncate(label, limit-x, ""), action, action != "")
 		}
 		x += ansi.StringWidth(label) + 1
 	}
@@ -143,13 +143,7 @@ func (d Definition) outputHeading(slot, count, width int, format string, phone b
 	if controls {
 		for i := range len(paneControls) {
 			key := paneControls[i]
-			label, action := string(key), ""
-			if d.paneControlEnabled(key, count) {
-				action = label
-			} else {
-				label = Muted(label)
-			}
-			visit(start+2*i, label, action)
+			visit(start+2*i, string(key), string(key), d.paneControlEnabled(key, count))
 		}
 	}
 }
@@ -257,6 +251,7 @@ type WorkspaceView struct {
 	inputControls                    inputControls
 	PriorityStatus                   bool
 	hover                            Focus
+	hoverTip                         string
 }
 
 func (w WorkspaceView) Render() string {
@@ -273,6 +268,8 @@ func (w WorkspaceView) Render() string {
 	headerNotice := w.Notice.Text != "" && noticeX+ansi.StringWidth(w.Notice.Text) <= headerWidth
 	if headerNotice {
 		c.Put(noticeX, 0, w.Notice.View())
+	} else if w.Notice.Text == "" && w.hoverTip != "" && noticeX < headerWidth {
+		c.Put(noticeX, 0, Muted(Clip(w.hoverTip, headerWidth-noticeX, "…")))
 	}
 	pane := func(p PaneView, title string, focused bool) {
 		c.Frame(p.Rect, title, Scrollbar(p.Body, p.Rect.W-2, p.Rect.H-3, p.Offset, p.Lines), focused, w.Maximized)
@@ -291,12 +288,14 @@ func (w WorkspaceView) Render() string {
 		var title strings.Builder
 		end := 0
 		w.Definition.outputHeading(i, len(w.Outputs), p.Rect.W, p.Format, w.Phone,
-			func(x int, label, action string) {
+			func(x int, label, action string, enabled bool) {
 				title.WriteString(strings.Repeat(" ", x-end))
 				end = x + ansi.StringWidth(label)
-				if action != "" {
+				if enabled {
 					target := Focus{action, i}
 					label = button(label, w.Focus == target, w.hover == target)
+				} else if action != "" {
+					label = Muted(label)
 				}
 				title.WriteString(label)
 			})

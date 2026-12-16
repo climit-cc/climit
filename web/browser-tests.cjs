@@ -65,18 +65,14 @@ module.exports = function registerBrowserTests({test, expect, open, screen, key,
     }
   });
 
-  test('Tab button follows input focus and has extra spacing', async ({page}) => {
+  test('input pane Tab button inserts a literal tab', async ({page}) => {
     await open(page);
-    const tab = page.getByRole('button', {name: 'Insert tab', exact: true});
-    await key(page, '\x10' + '0');
-    await expect(tab).toBeVisible();
-    await expect(tab).toHaveCSS('margin-left', '8px');
+    const tab = page.locator('.xterm-rows').getByText('[⟶]', {exact: true});
+    await expect(page.getByRole('button', {name: 'Insert tab', exact: true})).toHaveCount(0);
     await key(page, '\x10' + '1');
-    await expect(tab).toBeHidden();
-    await key(page, '\x10' + '0');
-    await expect(tab).toBeVisible();
-    await page.getByRole('button', {name: 'Option settings', exact: true}).click();
-    await expect(tab).toBeHidden();
+    await tab.click();
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), sessionKey))
+      .toContain('\t');
   });
 
   test('editor Tab button inserts a hard tab', async ({page}) => {
