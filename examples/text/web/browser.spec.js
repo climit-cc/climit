@@ -36,6 +36,9 @@ test('browser shortcut routing', async ({page}) => {
   await editSession(page, 'layout: columns\nlive: true\ninput: keep me\noutputs:\n  1:\n    format: plain\n  2:\n    format: upper\n');
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Control+l');
+  await expect.poll(() => screen(page)).toContain('INPUT Focused. Press Ctrl-L again to Clear.');
+  await expect.poll(() => screen(page)).toContain('keep me');
+  await page.keyboard.press('Control+l');
   await expect.poll(() => page.evaluate(key => localStorage.getItem(key), sessionKey)).toContain('layout: columns');
   await expect.poll(() => screen(page)).not.toContain('keep me');
   await page.keyboard.type('focused: input');
@@ -136,7 +139,7 @@ test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
   await open(page);
   const terminalScreen = page.locator('.xterm-screen');
   const labels = terminalScreen.locator('.xterm-rows');
-  for (const name of ['[Help]', '[Clear]', '[Uppercase ▾]']) {
+  for (const name of ['[Help]', '[X]', '[Uppercase ▾]']) {
     const label = labels.getByText(name, {exact: true});
     await label.hover();
     await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
@@ -149,6 +152,77 @@ test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
   await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
   await page.getByRole('navigation').getByRole('link', {name: 'CLImiT'}).hover();
   await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
+});
+
+test('input controls clear, undo, and redo', async ({page}) => {
+  await open(page);
+  const labels = page.locator('.xterm-rows');
+  const title = async () => (await screen(page)).split('\n').find(row => row.includes('INPUT'));
+  await expect.poll(title).toMatch(/INPUT +\[<\] \[>\] \[X\] │/);
+  await labels.getByText('[X]', {exact: true}).click();
+  await expect.poll(() => screen(page)).not.toContain('There once was a snail');
+  await labels.getByText('[<]', {exact: true}).click();
+  await expect.poll(() => screen(page)).toContain('There once was a snail');
+  await labels.getByText('[>]', {exact: true}).click();
+  await expect.poll(() => screen(page)).not.toContain('There once was a snail');
+
+  const inputLine = async (line) => {
+    const rows = (await screen(page)).split('\n');
+    const header = rows.findIndex(row => row.includes('INPUT'));
+    return rows[header + line]?.split('│')[1]?.trim();
+  };
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('typing');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('burst');
+  await expect.poll(() => inputLine(2)).toBe('2 burst');
+  await labels.getByText('[<]', {exact: true}).click();
+  await expect.poll(() => inputLine(1)).toBe('1');
+  await labels.getByText('[>]', {exact: true}).click();
+  await expect.poll(() => inputLine(1)).toBe('1 typing');
+  await expect.poll(() => inputLine(2)).toBe('2 burst');
+});
+
+test('holding input history buttons repeats until release', async ({page}) => {
+  await open(page);
+  const labels = page.locator('.xterm-rows');
+  const inputText = async () => (await screen(page)).split('\n').map(row => row.split('│')[1]).join('\n');
+  for (let i = 1; i <= 5; i++) {
+    await action(page, 'paste', `\nhistory step ${i}`);
+    await expect.poll(inputText).toContain(`history step ${i}`);
+  }
+
+  await labels.getByText('[<]', {exact: true}).hover();
+  await page.mouse.down();
+  await expect.poll(inputText, {intervals: [20]}).not.toContain('history step 4');
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  expect(await inputText()).toContain('history step 3');
+
+  await labels.getByText('[>]', {exact: true}).hover();
+  await page.mouse.down();
+  await expect.poll(inputText).toContain('history step 5');
+  await page.mouse.up();
+});
+
+test('input icon preference stays local and survives reload', async ({page}) => {
+  await open(page);
+  const labels = page.locator('.xterm-rows');
+  await labels.getByText('[Options]', {exact: true}).first().click();
+  await labels.getByText('[Input icons: Auto ▾]', {exact: true}).click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => screen(page)).toContain('[Input icons: Unicode ▾]');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('climit:input-icons')))
+    .toBe('unicode');
+  await editSession(page, 'layout: columns\ninput: local glyphs\noutputs:\n  1:\n    format: plain\n');
+  const savedSession = () => page.evaluate(key => localStorage.getItem(key) ?? '', sessionKey);
+  await expect.poll(savedSession).toContain('local glyphs');
+  expect(await savedSession()).not.toContain('input-icons');
+
+  await page.reload();
+  await expect.poll(() => screen(page)).toMatch(/INPUT +\[↶\] \[↷\] \[×\]/);
 });
 
 test('portrait panes and full-screen options close button', async ({page}) => {

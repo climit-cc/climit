@@ -589,7 +589,7 @@ func TestCopySettingsButtonAndModal(t *testing.T) {
 	w.Handle(event.Key{Code: event.KeyEnter})
 	view := climit.PlainText(w.Screen().Content)
 	if w.Transfer == nil || !strings.Contains(view, "Copy Settings for OUTPUT-1") ||
-		!strings.Contains(view, "[Share]") || !strings.Contains(view, "INPUT  [Clear]") {
+		!strings.Contains(view, "[Share]") || !strings.Contains(view, "[<] [>] [X]") {
 		t.Fatal("Copy Settings did not overlay the workspace")
 	}
 	w.Handle(event.Key{Code: event.KeyEscape})

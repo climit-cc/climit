@@ -66,8 +66,8 @@ const input = text => {if (running) window[__APP_BRIDGE__ + "Input"](text);};
 const control = letter => input(String.fromCharCode(letter.charCodeAt(0) - 96));
 // Send mouse hover through the same input stream as terminal clicks.
 let hoverColumn = -1, hoverRow = -1;
-function clearHover() {
-  if (hoverColumn < 0) return;
+function clearHover(force = false) {
+  if (!force && hoverColumn < 0) return;
   hoverColumn = hoverRow = -1;
   input(`\x1b[<35;${terminal.cols + 1};${terminal.rows + 1}M`);
 }
@@ -85,7 +85,9 @@ terminalScreen.addEventListener('pointermove', event => {
   hoverRow = row;
   input(`\x1b[<35;${col + 1};${row + 1}M`);
 });
-terminalScreen.addEventListener('pointerleave', clearHover);
+terminalScreen.addEventListener('pointerleave', event => clearHover(event.buttons !== 0));
+terminalScreen.addEventListener('pointercancel', () => clearHover(true));
+window.addEventListener('blur', () => clearHover(true));
 terminalScreen.addEventListener('pointerdown', () => {hoverColumn = hoverRow = -1;});
 const touchDevice = () => matchMedia('(pointer: coarse)').matches;
 let inputArea = {x: 0, y: 0, width: 0, height: 0};
@@ -399,6 +401,12 @@ window[__APP_BRIDGE__ + "Browser"] = {
     if (aboutTriggerEnabled === enabled) return;
     aboutTriggerEnabled = enabled;
     positionTitleControl();
+  },
+  loadInputIcons: () => {
+    try {return localStorage.getItem('climit:input-icons') ?? '';} catch {return '';}
+  },
+  saveInputIcons: value => {
+    try {localStorage.setItem('climit:input-icons', value); return '';} catch (error) {return String(error);}
   },
   load: () => {if (location.hash.startsWith("#session=")) return location.href;if (volatileSession !== undefined) return volatileSession; try {return localStorage.getItem(sessionKey);} catch (error) {status(`Storage unavailable: ${error}`); return null;}},
   save: text => {volatileSession = text; try {localStorage.setItem(sessionKey, text); return '';} catch (error) {status(`Session could not be saved: ${error}`); return String(error);}},

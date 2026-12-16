@@ -3,7 +3,11 @@
 
 package climit
 
-import "github.com/climit-cc/climit/event"
+import (
+	"strings"
+
+	"github.com/climit-cc/climit/event"
+)
 
 // Bindings supplies the application's named commands and settings controls.
 // Header buttons and shortcuts use the same action IDs.
@@ -107,6 +111,17 @@ func (w *Workspace) action(name string) Command {
 		w.Input.SetValue("")
 		w.SetFocus(Focus{Kind: "input"})
 		return Batch(w.changed(), w.Notice.Show("Input cleared"))
+	case "undo", "redo":
+		step := w.Input.Undo
+		if name == "redo" {
+			step = w.Input.Redo
+		}
+		if step() {
+			if w.Focus.Kind != name {
+				w.SetFocus(Focus{Kind: "input"})
+			}
+			return w.changed()
+		}
 	case "maximize":
 		w.Maximized = !w.Maximized
 		w.arrange()
@@ -142,7 +157,8 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 	if key == "ctrl+c" && !w.QuitPending {
 		return w.copyPaneAndConfirmQuit()
 	}
-	w.cancelQuit()
+	clearPending := w.confirmNotice.Text != "" && !w.QuitPending
+	w.cancelConfirmation()
 	if key == "ctrl+c" || key == w.Definition.Shortcuts["quit"] {
 		return w.action("quit")
 	}
@@ -186,6 +202,16 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 	for name, shortcut := range w.Definition.Shortcuts {
 		if key != shortcut {
 			continue
+		}
+		if name == "clear" && !clearPending {
+			if w.Sidebar != "" && w.SideOverlay() {
+				w.dismissSide()
+			}
+			w.SetFocus(Focus{Kind: "input"})
+			label := strings.NewReplacer("CTRL+", "Ctrl-", "ALT+", "Alt-",
+				"SHIFT+", "Shift-", "SUPER+", "Super-").Replace(strings.ToUpper(key))
+			return confirmNoticeCommand(w.confirmNotice.Show(
+				"INPUT Focused. Press " + label + " again to Clear."))
 		}
 		if name == "config" {
 			switch w.Focus.Kind {
@@ -233,9 +259,19 @@ func (w *Workspace) headerActionAt(x int) string {
 	return w.Definition.HeaderHit(w.Browser, x)
 }
 
-func (w *Workspace) inputClearAt(x, y int) bool {
+func (w *Workspace) inputActionAt(x, y int) string {
 	r := w.InputRect
-	return r.H >= 3 && y == r.Y+1 && x >= r.X+8 && x < min(r.X+15, r.X+r.W-1)
+	if r.H < 3 || y != r.Y+1 || !r.Contains(x, y) {
+		return ""
+	}
+	column := x - r.X - 1
+	hit := ""
+	w.inputControls().each(r.W, func(x int, label, action string, enabled bool) {
+		if enabled && column >= x && column < x+DisplayWidth(label) {
+			hit = action
+		}
+	})
+	return hit
 }
 
 func (w *Workspace) sideCloseAt(x, y int) bool {
@@ -275,8 +311,8 @@ func (w *Workspace) hoverAction(v event.Pointer) Focus {
 		return Focus{Kind: "close-side"}
 	}
 	if !w.SideRect.Contains(v.X, v.Y) {
-		if w.inputClearAt(v.X, v.Y) {
-			return Focus{Kind: "clear"}
+		if action := w.inputActionAt(v.X, v.Y); action != "" {
+			return Focus{Kind: action}
 		}
 		for i := range w.Settings.Count {
 			if action := w.outputActionAt(i, v.X, v.Y); action != "" {
@@ -340,8 +376,8 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 	}
 	input := w.InputRect
 	if input.Contains(v.X, v.Y) {
-		if w.inputClearAt(v.X, v.Y) {
-			return w.action("clear")
+		if action := w.inputActionAt(v.X, v.Y); action != "" {
+			return w.pressInputButton(action)
 		}
 		w.SetFocus(Focus{Kind: "input"})
 		w.Input.Click(v.X-input.X-1, v.Y-input.Y-2)

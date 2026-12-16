@@ -27,6 +27,8 @@ type BrowserHost struct {
 	ShareLoaded      func(string)
 	ShareBase        func() string
 	PhoneOrientation func() string
+	LoadInputIcons   func() string
+	SaveInputIcons   func(string) error
 	Load             func() ([]byte, error)
 	Save             func([]byte) error
 	Run              func(context.Context, int, string, []string) (string, error)

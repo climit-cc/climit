@@ -22,10 +22,16 @@ func (w *Workspace) SetHost(host *BrowserHost) {
 	w.Orientation = nil
 	w.InputArea = nil
 	w.RepositoryLink = nil
+	w.inputIcons = autoInputIcons
+	w.saveInputIcons = nil
 	if host != nil {
 		w.Orientation = host.PhoneOrientation
 		w.InputArea = host.InputArea
 		w.RepositoryLink = host.RepositoryLink
+		if host.LoadInputIcons != nil {
+			w.loadInputIcons(host.LoadInputIcons())
+		}
+		w.saveInputIcons = host.SaveInputIcons
 	}
 }
 

@@ -163,13 +163,19 @@ func (w *Workspace) Handle(msg any) Command {
 	}
 	switch v := msg.(type) {
 	case event.Pointer:
+		if action := w.heldHistory.action; action != "" &&
+			(v.Kind != event.Motion || v.Button != event.Left ||
+				w.inputActionAt(v.X, v.Y) != action) {
+			w.heldHistory.action = ""
+		}
 		if v.Kind == event.Motion {
 			w.hover = w.hoverAction(v)
 			return nil
 		}
 		w.hover = Focus{}
-	case event.Key, event.Size, event.Resume, event.Blur, BrowserAction:
+	case event.Key, event.Paste, event.Size, event.Resume, event.Blur, BrowserAction:
 		w.hover = Focus{}
+		w.heldHistory.action = ""
 	}
 	if k, ok := msg.(event.Key); ok && w.Definition != nil && slices.Contains(w.Definition.IgnoredKeys, k.String()) {
 		return nil
@@ -254,18 +260,20 @@ func (w *Workspace) handleEvent(msg any) Command {
 		}
 	case NoticeTick:
 		return w.Notice.Advance(v)
-	case quitNoticeTick:
-		cmd := w.quitNotice.Advance(NoticeTick(v))
-		if w.quitNotice.Text == "" {
-			w.cancelQuit()
+	case historyRepeatTick:
+		return w.repeatHistory(v)
+	case confirmNoticeTick:
+		cmd := w.confirmNotice.Advance(NoticeTick(v))
+		if w.confirmNotice.Text == "" {
+			w.cancelConfirmation()
 		}
-		return quitNoticeCommand(cmd)
+		return confirmNoticeCommand(cmd)
 	case event.Pointer:
 		w.PanePending = false
 		if !w.Settings.Mouse {
 			return nil
 		}
-		w.cancelQuit()
+		w.cancelConfirmation()
 		if w.Invalid != "" {
 			if v.Kind == event.Press && v.Button == event.Left && v.Y == DisplayHeight(ConfigErrorHeading(w.Width, w.Invalid))+1 {
 				if v.X < 9 {
@@ -303,6 +311,7 @@ func (w *Workspace) handleEvent(msg any) Command {
 			}
 		}
 		if w.FocusDigit(key) {
+			w.cancelConfirmation()
 			w.arrange()
 			return nil
 		}
@@ -330,7 +339,7 @@ func (w *Workspace) handleEvent(msg any) Command {
 			}
 			w.Modal = ""
 			w.CancelCopy()
-			w.cancelQuit()
+			w.cancelConfirmation()
 			return Suspend
 		}
 		if w.Invalid != "" {
@@ -352,11 +361,12 @@ func (w *Workspace) handleEvent(msg any) Command {
 		if w.Modal != "" {
 			w.Modal = ""
 			w.CancelCopy()
-			w.cancelQuit()
+			w.cancelConfirmation()
 			return nil
 		}
 		return w.HandleKey(v)
 	case event.Paste:
+		w.cancelConfirmation()
 		if w.Field != nil {
 			return w.Field.Handle(v)
 		}
@@ -436,6 +446,7 @@ func (d Definition) NewInput() *textarea.Model {
 	input := textarea.New()
 	input.CharLimit = 0
 	input.SetValue(d.Input)
+	input.ResetHistory()
 	input.Focus()
 	return &input
 }

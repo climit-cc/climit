@@ -79,6 +79,40 @@ func controlStart(width int) int {
 // sideCloseColumn is relative to the first cell inside the sidebar border.
 func sideCloseColumn(width int) int { return max(0, width-9) }
 
+const inputTitle = "INPUT"
+
+type inputControls struct {
+	unicode, undo, redo bool
+}
+
+func (w *Workspace) inputControls() inputControls {
+	return inputControls{
+		unicode: w.inputIcons == unicodeInputIcons ||
+			w.inputIcons == autoInputIcons && !w.Browser && w.inputGlyphsAvailable,
+		undo: w.Input.CanUndo(),
+		redo: w.Input.CanRedo(),
+	}
+}
+
+// each places complete buttons against the right edge of the input pane.
+func (c inputControls) each(width int, visit func(x int, label, action string, enabled bool)) {
+	labels := [...]string{"[<]", "[>]", "[X]"}
+	if c.unicode {
+		for i, glyph := range inputGlyphs {
+			labels[i] = "[" + string(glyph) + "]"
+		}
+	}
+	actions := [...]string{"undo", "redo", "clear"}
+	enabled := [...]bool{c.undo, c.redo, true}
+	x := width - 3 - ansi.StringWidth(strings.Join(labels[:], " "))
+	for i, label := range labels {
+		if x > len(inputTitle) {
+			visit(x, label, actions[i], enabled[i])
+		}
+		x += ansi.StringWidth(label) + 1
+	}
+}
+
 // outputHeading places the visible labels for drawing and pointer hit testing.
 func (d Definition) outputHeading(slot, count, width int, format string, phone bool,
 	visit func(x int, label, action string),
@@ -219,7 +253,8 @@ type WorkspaceView struct {
 	Overlay                          *Overlay
 	Status, Hint                     string
 	Notice                           Notice
-	quitNotice                       Notice
+	confirmNotice                    Notice
+	inputControls                    inputControls
 	PriorityStatus                   bool
 	hover                            Focus
 }
@@ -242,7 +277,16 @@ func (w WorkspaceView) Render() string {
 	pane := func(p PaneView, title string, focused bool) {
 		c.Frame(p.Rect, title, Scrollbar(p.Body, p.Rect.W-2, p.Rect.H-3, p.Offset, p.Lines), focused, w.Maximized)
 	}
-	pane(w.Input, "INPUT  "+button("[Clear]", false, w.hover.Kind == "clear"), w.Focus.Kind == "input")
+	inputHeading := inputTitle
+	w.inputControls.each(w.Input.Rect.W, func(x int, label, action string, enabled bool) {
+		inputHeading += strings.Repeat(" ", x-ansi.StringWidth(inputHeading))
+		if enabled || w.Focus.Kind == action {
+			inputHeading += button(label, w.Focus.Kind == action, w.hover.Kind == action)
+		} else {
+			inputHeading += Muted(label)
+		}
+	})
+	pane(w.Input, inputHeading, w.Focus.Kind == "input")
 	for i, p := range w.Outputs {
 		var title strings.Builder
 		end := 0
@@ -284,8 +328,8 @@ func (w WorkspaceView) Render() string {
 	if w.Notice.Text != "" && !headerNotice && !w.PriorityStatus {
 		status = w.Notice.View()
 	}
-	if w.quitNotice.Text != "" {
-		status = w.quitNotice.View()
+	if w.confirmNotice.Text != "" {
+		status = w.confirmNotice.View()
 	}
 	c.Put(0, w.Height-1, status)
 	if x := w.Width - DisplayWidth(w.Hint); !w.Phone && x > DisplayWidth(status) {

@@ -129,6 +129,21 @@ Set `about` in `climit.yaml` to describe what the workspace does.
 The dialog links to climit.cc and includes a project link when
 `site.repository-url` is configured.
 
+The input pane has Undo, Redo, and Clear controls in its upper-right corner.
+Hold Undo or Redo to step through several edits.
+Choose Auto, ASCII, or Unicode under Options → Input icons.
+Auto uses `[↶] [↷] [×]` when the terminal confirms
+coverage for all three glyphs and `[<] [>] [X]` otherwise.
+The browser uses ASCII in auto mode.
+The terminal saves the choice in `climit/input-icons` under the OS user config
+directory. The browser remembers it in local storage for the site.
+Shared sessions use the recipient's choice.
+Applications can bind the `undo` and `redo` action names in `shortcuts`.
+Consecutive typing within 500 ms forms one undo step.
+Repeating the same character or line deletion groups edits within 750 ms, or
+for as long as the terminal reports that the key is held.
+Moving the cursor, pasting, and clearing the input end the current step.
+
 ## Website
 
 The website source lives in `www/`.

@@ -141,6 +141,17 @@ func Run(def climit.Definition, decode func(string, func(string)) ([]byte, error
 	if host.Get("hover").Type() == js.TypeFunction {
 		services.Hover = func(clickable bool) { host.Call("hover", clickable) }
 	}
+	if host.Get("loadInputIcons").Type() == js.TypeFunction {
+		services.LoadInputIcons = func() string { return host.Call("loadInputIcons").String() }
+	}
+	if host.Get("saveInputIcons").Type() == js.TypeFunction {
+		services.SaveInputIcons = func(value string) error {
+			if err := host.Call("saveInputIcons", value).String(); err != "" {
+				return fmt.Errorf("%s", err)
+			}
+			return nil
+		}
+	}
 	var program *climit.BrowserScreen
 	start := func() {
 		width, height := services.Size()

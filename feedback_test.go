@@ -29,10 +29,10 @@ func TestCtrlCCopiesAndConfirmationExpires(t *testing.T) {
 		if !ok || len(batch) != 2 {
 			t.Fatal("Ctrl-C did not schedule a copy and a confirmation timeout")
 		}
-		old := quitNoticeTick(w.quitNotice.generation)
+		old := confirmNoticeTick(w.confirmNotice.generation)
 		w.Handle(batch[0]())
 		w.Handle(old)
-		if copies[len(copies)-1] != want || w.quitNotice.stage != 0 {
+		if copies[len(copies)-1] != want || w.confirmNotice.stage != 0 {
 			t.Fatalf("wrong pane copied or stale timer advanced: %q", copies)
 		}
 		footer := strings.Split(PlainText(w.Screen().Content), "\n")[w.Height-1]
@@ -41,7 +41,7 @@ func TestCtrlCCopiesAndConfirmationExpires(t *testing.T) {
 		}
 	}
 	copyPane("input text")
-	tick := quitNoticeTick(w.quitNotice.generation)
+	tick := confirmNoticeTick(w.confirmNotice.generation)
 	for range 3 {
 		w.Handle(tick)
 		if !w.QuitPending {
@@ -49,13 +49,49 @@ func TestCtrlCCopiesAndConfirmationExpires(t *testing.T) {
 		}
 	}
 	w.Handle(tick)
-	if w.QuitPending || w.quitNotice.Text != "" || saved {
+	if w.QuitPending || w.confirmNotice.Text != "" || saved {
 		t.Fatal("expired confirmation can still quit")
 	}
 	w.SetFocus(Focus{Kind: "output"})
 	copyPane("output text")
 	if cmd := w.Handle(key); cmd == nil || !event.IsQuit(cmd()) || !saved {
 		t.Fatal("second Ctrl-C during the confirmation did not save and quit")
+	}
+}
+
+func TestCtrlLFocusesAndConfirmationExpires(t *testing.T) {
+	w := layoutWorkspace()
+	w.Definition.Shortcuts["clear"] = "ctrl+l"
+	w.SetFocus(Focus{Kind: "output"})
+	w.Input.SetValue("input text")
+	key := event.Key{Code: 'l', Mod: event.ModCtrl}
+	const prompt = "INPUT Focused. Press Ctrl-L again to Clear."
+	focusInput := func() {
+		t.Helper()
+		if cmd := w.Handle(key); cmd == nil ||
+			w.Focus.Kind != "input" || w.Input.Value() != "input text" {
+			t.Fatal("Ctrl-L did not focus input and preserve its text")
+		}
+		footer := strings.Split(PlainText(w.Screen().Content), "\n")[w.Height-1]
+		if !strings.HasPrefix(footer, prompt) {
+			t.Fatalf("wrong status message: %q", footer)
+		}
+	}
+
+	focusInput()
+	tick := confirmNoticeTick(w.confirmNotice.generation)
+	for range 4 {
+		w.Handle(tick)
+	}
+	if w.confirmNotice.Text != "" {
+		t.Fatal("clear confirmation did not fade")
+	}
+	focusInput()
+	w.Handle(event.Key{Code: event.KeyEscape})
+	focusInput()
+	w.Handle(key)
+	if w.Input.Value() != "" || !w.Input.Undo() || w.Input.Value() != "input text" {
+		t.Fatal("second Ctrl-L did not clear input as an undoable edit")
 	}
 }
 

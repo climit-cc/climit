@@ -44,7 +44,9 @@ func checkDefinitionVersion(node yaml.Node) error {
 type definitionDocument struct {
 	Definition `yaml:",inline"`
 	Version    string `yaml:"climit"`
-	Settings   struct {
+	// Accept the former app-level setting so older definitions still load.
+	LegacyInputIcons string `yaml:"input-icons"`
+	Settings         struct {
 		Section      string
 		SectionAlias string `yaml:"section-alias"`
 		ImportKey    string `yaml:"import-key"`

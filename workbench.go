@@ -144,6 +144,10 @@ type Workspace struct {
 	Definition               *Definition
 	Settings                 *WorkspaceSettings
 	Input                    *textarea.Model
+	inputIcons               inputIconMode
+	saveInputIcons           func(string) error
+	inputGlyphsAvailable     bool
+	heldHistory              heldHistoryButton
 	Panes                    []Pane
 	Active                   int
 	Focus                    Focus
@@ -158,7 +162,7 @@ type Workspace struct {
 	Menu                     string
 	Choice                   int
 	Notice                   Notice
-	quitNotice               Notice
+	confirmNotice            Notice
 	QuitPending, PanePending bool
 	Status                   string
 	Browser                  bool
@@ -235,6 +239,8 @@ func (w *Workspace) SetFocus(f Focus) {
 	case "input":
 		w.WorkspaceFocus = "input"
 		w.Input.Focus()
+	case "undo", "redo", "clear":
+		w.WorkspaceFocus = "input"
 	case "output", "format", "pane-config", "<", ">", "+", "X":
 		w.WorkspaceFocus = "output"
 		w.Active = f.Slot
@@ -242,7 +248,15 @@ func (w *Workspace) SetFocus(f Focus) {
 }
 
 func (w *Workspace) Targets() []Focus {
-	return w.Definition.FocusOrder(w.Settings.Count, w.Active, w.Browser, w.PhoneOrientation() != "", w.Sidebar != "", w.SideOverlay())
+	targets := w.Definition.FocusOrder(w.Settings.Count, w.Active, w.Browser, w.PhoneOrientation() != "", w.Sidebar != "", w.SideOverlay())
+	if (w.Sidebar == "" || !w.SideOverlay()) && w.InputRect.H >= 3 {
+		w.inputControls().each(w.InputRect.W, func(_ int, _, action string, enabled bool) {
+			if enabled || w.Focus.Kind == action {
+				targets = append(targets, Focus{Kind: action})
+			}
+		})
+	}
+	return targets
 }
 
 func (w *Workspace) Navigate(back bool) {
@@ -292,9 +306,9 @@ func (w *Workspace) FocusDigit(key string) bool {
 func (w *Workspace) ReadPane(msg any, changed func() Command) Command {
 	switch w.Focus.Kind {
 	case "input":
-		before := w.Input.Value()
+		before := w.Input.EditRevision()
 		cmd := w.Input.Handle(msg)
-		if w.Input.Value() != before {
+		if w.Input.EditRevision() != before {
 			return Batch(cmd, changed())
 		}
 		return cmd
@@ -347,9 +361,10 @@ func (w *Workspace) View(format func(int) string) WorkspaceView {
 	v := WorkspaceView{
 		Definition: w.Definition, Width: w.Width, Height: w.Height, Active: w.Active, Focus: w.Focus, Phone: w.PhoneOrientation() != "", Browser: w.Browser,
 		Maximized: w.Maximized, Status: w.Status, Notice: w.Notice, PriorityStatus: w.PanePending,
-		quitNotice: w.quitNotice,
-		hover:      w.hover,
-		Hint:       "Use Mouse or Tab key to navigate. Ctrl-H for Help.",
+		confirmNotice: w.confirmNotice,
+		inputControls: w.inputControls(),
+		hover:         w.hover,
+		Hint:          "Use Mouse or Tab key to navigate. Ctrl-H for Help.",
 	}
 	if hint := w.Definition.StatusHint; hint != nil {
 		v.Hint = strings.Join(strings.Fields(*hint), " ")

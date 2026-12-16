@@ -5,13 +5,20 @@
 package textarea
 
 import (
+	"time"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/climit-cc/climit/event"
 	"github.com/yaml/bubbles/v2/textarea"
 )
 
 // Model keeps the TUI's editor interface around the upstream component.
-type Model struct{ textarea.Model }
+type Model struct {
+	textarea.Model
+	undo, redo   []revision
+	editRevision uint64
+	group        editGroup
+}
 
 // New creates a byte-preserving editor with visible two-column tabs.
 func New() Model {
@@ -23,13 +30,26 @@ func New() Model {
 	m.SetPreserveInput(true)
 	// This constant contains only printable characters.
 	_ = m.SetTabDisplay("⟶ ")
-	return Model{m}
+	return Model{Model: m}
 }
 
 // Update applies a Bubble Tea event.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	return m.update(msg, time.Now())
+}
+
+func (m Model) update(msg tea.Msg, now time.Time) (Model, tea.Cmd) {
+	if !m.Focused() || event.IsBlink(msg) {
+		next, cmd := m.Model.Update(msg)
+		m.Model = next
+		return m, cmd
+	}
+	before := m.revision()
+	kind := m.editKind(msg)
+	press, _ := msg.(tea.KeyPressMsg)
 	next, cmd := m.Model.Update(msg)
 	m.Model = next
+	m.record(before, kind, now, press.IsRepeat)
 	return m, cmd
 }
 
@@ -40,7 +60,10 @@ func (m *Model) GotoTop() { m.SetCursorPosition(textarea.Position{}) }
 func (m *Model) SetCursor(col int) { m.SetCursorColumn(col) }
 
 // Click places the cursor using viewport-relative coordinates.
-func (m *Model) Click(x, y int) { m.SetCursorPosition(m.PositionAt(x, y)) }
+func (m *Model) Click(x, y int) {
+	m.group = editGroup{}
+	m.SetCursorPosition(m.PositionAt(x, y))
+}
 
 // Scroll moves the viewport without moving the cursor.
 func (m *Model) Scroll(rows int) { m.ScrollContent(rows) }
@@ -54,8 +77,13 @@ func (m Model) ScrollPosition() (int, int) {
 func Blink() any { return textarea.Blink() }
 
 func (m *Model) Handle(msg any) event.Command {
-	next, cmd := m.Model.Update(event.Native(msg))
-	m.Model = next
+	next, cmd := m.Update(event.Native(msg))
+	*m = next
 	return event.FromCommand(cmd)
 }
 func (m *Model) Focus() event.Command { return event.FromCommand(m.Model.Focus()) }
+
+func (m *Model) Blur() {
+	m.group = editGroup{}
+	m.Model.Blur()
+}

@@ -187,7 +187,10 @@ func (s *SessionApplication[S, O]) SyncSession() {
 
 func (s *SessionApplication[S, O]) apply(next S) {
 	*s.state = next
-	s.Input.SetValue(s.document().Input)
+	if text := s.document().Input; text != s.Input.Value() {
+		s.Input.SetValue(text)
+		s.Input.ResetHistory()
+	}
 	s.Invalid = ""
 	s.SyncSession()
 }
@@ -252,6 +255,7 @@ func (s *SessionApplication[S, O]) RestoreSession(path string, homeTemplate, exa
 		}
 	}
 	d.Input = s.Input.Value()
+	s.Input.ResetHistory()
 	s.SyncSession()
 	for i := range d.Count {
 		o := d.Outputs[i+1]
@@ -381,6 +385,7 @@ func StartSessionWithInput[S, O any](d *Definition, args, formats []string, exam
 	}
 	if external && (!example || explicit) {
 		input.SetValue(text)
+		input.ResetHistory()
 		doc := s.document()
 		if doc.Input != text {
 			doc.Input = text

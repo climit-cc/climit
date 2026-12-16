@@ -31,22 +31,22 @@ type shareStatusExpired struct {
 
 type openResult struct{ err error }
 
-type quitNoticeTick NoticeTick
+type confirmNoticeTick NoticeTick
 
-func quitNoticeCommand(cmd Command) Command {
+func confirmNoticeCommand(cmd Command) Command {
 	if cmd == nil {
 		return nil
 	}
-	return func() any { return quitNoticeTick(cmd().(NoticeTick)) }
+	return func() any { return confirmNoticeTick(cmd().(NoticeTick)) }
 }
 
-func (w *Workspace) cancelQuit() {
+func (w *Workspace) cancelConfirmation() {
 	w.QuitPending = false
-	w.quitNotice.Text = ""
+	w.confirmNotice.Text = ""
 }
 
 func (w *Workspace) showQuitNotice(text string) Command {
-	return quitNoticeCommand(w.quitNotice.Show(text + " Press Ctrl-C again to exit."))
+	return confirmNoticeCommand(w.confirmNotice.Show(text + " Press Ctrl-C again to exit."))
 }
 
 func (w *Workspace) copyPaneAndConfirmQuit() Command {

@@ -34,6 +34,7 @@ type Screen struct {
 type programModel struct {
 	Controller
 	pointer *terminalPointer
+	glyphs  *inputGlyphProbe
 }
 
 type terminalPointer struct {
@@ -61,14 +62,19 @@ func (p *terminalPointer) update(msg tea.Msg) tea.Cmd {
 }
 
 func (m programModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.glyphs != nil && m.glyphs.handle(msg) {
+		return m, nil
+	}
 	cmd := event.ToCommand(m.Handle(event.Decode(msg)))
 	if m.pointer != nil {
 		cmd = tea.Batch(cmd, m.pointer.update(msg))
 	}
-	return m, cmd
+	return m, tea.Batch(cmd, m.glyphs.query())
 }
 
-func (m programModel) Init() tea.Cmd { return event.ToCommand(m.Controller.Init()) }
+func (m programModel) Init() tea.Cmd {
+	return tea.Batch(event.ToCommand(m.Controller.Init()), m.glyphs.query())
+}
 
 func (m programModel) View() tea.View {
 	screen := m.Screen()
@@ -91,6 +97,14 @@ func RunTerminal(controller Controller) error {
 	}
 	defer tty.Close()
 	model := programModel{Controller: controller}
+	if input, ok := controller.(interface {
+		loadTerminalInputIcons()
+		probeInputGlyphs() bool
+		useDetectedInputGlyphs()
+	}); ok {
+		input.loadTerminalInputIcons()
+		model.glyphs = &inputGlyphProbe{enable: input.useDetectedInputGlyphs, auto: input.probeInputGlyphs}
+	}
 	if hover, ok := controller.(interface{ pointerHovered() bool }); ok {
 		hand, reset := "pointer", ""
 		if os.Getenv("XTERM_VERSION") != "" {

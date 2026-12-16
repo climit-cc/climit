@@ -20,7 +20,7 @@ func (w *Workspace) GlobalItems() []PanelItem {
 			items = append(items, item)
 		}
 	}
-	return items
+	return append(items, PanelItem{Field: "input-icons", Label: "Input icons", Gap: true})
 }
 
 func (w *Workspace) GlobalPanel() Panel {
@@ -45,6 +45,8 @@ func (w *Workspace) GlobalPanel() Panel {
 			label = Selector(item.Label, strconv.Itoa(w.Settings.Count))
 		case "layout":
 			label = Selector(item.Label, w.Definition.Layouts[w.layoutIndex()])
+		case "input-icons":
+			label = Selector(item.Label, inputIconLabels[w.inputIcons])
 		}
 		id++
 		return []PanelControl{{ID: id - 1, Label: label}}
@@ -67,17 +69,15 @@ func (w *Workspace) layoutIndex() int {
 // ActivateGlobal handles the standard controls declared in the global panel.
 // The application binds reset and the work to run when live updates resume.
 func (w *Workspace) ActivateGlobal(resume, reset func() Command) Command {
-	items := w.GlobalItems()
-	if w.GlobalRow < 0 || w.GlobalRow >= len(items) {
-		return nil
-	}
-	item := items[w.GlobalRow]
+	item := w.GlobalPanel().Selection(w.GlobalRow).Item
 	var toggle *bool
 	switch item.Field {
 	case "count":
 		w.Menu, w.Choice = "count", w.Settings.Count-1
 	case "layout":
 		w.Menu, w.Choice = "layout", w.layoutIndex()
+	case "input-icons":
+		w.Menu, w.Choice = "input-icons", int(w.inputIcons)
 	case "reset":
 		return reset()
 	case "live":
@@ -145,6 +145,8 @@ func (w *Workspace) StandardChoices() []string {
 		return choices
 	case "layout":
 		return w.Definition.Layouts
+	case "input-icons":
+		return inputIconLabels
 	case "format":
 		choices := make([]string, len(w.Definition.Formats))
 		for i, format := range w.Definition.Formats {
@@ -187,6 +189,8 @@ func (w *Workspace) ChooseWorkspaceSetting(resize func(old int)) (Command, bool)
 		return nil, true
 	case "layout":
 		return w.ChangeLayout(w.Choice), true
+	case "input-icons":
+		return w.setInputIcons(inputIconMode(w.Choice)), true
 	case "count":
 		old := w.Settings.Count
 		w.Settings.Count = w.Choice + 1
