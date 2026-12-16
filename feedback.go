@@ -14,6 +14,7 @@ const (
 	CopyPane CopyKind = iota
 	CopyCommand
 	CopyLink
+	copyPaneForQuit
 )
 
 type copyResult struct {
@@ -29,6 +30,42 @@ type shareStatusExpired struct {
 }
 
 type openResult struct{ err error }
+
+type quitNoticeTick NoticeTick
+
+func quitNoticeCommand(cmd Command) Command {
+	if cmd == nil {
+		return nil
+	}
+	return func() any { return quitNoticeTick(cmd().(NoticeTick)) }
+}
+
+func (w *Workspace) cancelQuit() {
+	w.QuitPending = false
+	w.quitNotice.Text = ""
+}
+
+func (w *Workspace) showQuitNotice(text string) Command {
+	return quitNoticeCommand(w.quitNotice.Show(text + " Press Ctrl-C again to exit."))
+}
+
+func (w *Workspace) copyPaneAndConfirmQuit() Command {
+	w.QuitPending = true
+	write := w.ClipboardWriter()
+	if write == nil {
+		return w.showQuitNotice("Clipboard unavailable.")
+	}
+	notice := w.showQuitNotice("Copying pane.")
+	copy := w.CopyText(copyPaneForQuit, w.focusedPaneText(), write)
+	return Batch(copy, notice)
+}
+
+func (w *Workspace) focusedPaneText() string {
+	if w.Focus.Kind == "input" {
+		return w.Input.Value()
+	}
+	return w.Panes[w.Active].Raw
+}
 
 func (w *Workspace) OpenURL(link string, open func(string) error) Command {
 	return Batch(w.Notice.Show("Opening browser..."), func() any {
@@ -73,6 +110,16 @@ func (w *Workspace) HandleFeedback(msg any) (Command, bool) {
 }
 
 func (w *Workspace) finishCopy(v copyResult) Command {
+	if v.kind == copyPaneForQuit {
+		if !w.QuitPending {
+			return nil
+		}
+		message := "Pane Copied."
+		if v.err != nil {
+			message = "Clipboard unavailable."
+		}
+		return w.showQuitNotice(message)
+	}
 	if v.err != nil {
 		switch v.kind {
 		case CopyCommand:

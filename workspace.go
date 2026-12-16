@@ -219,6 +219,7 @@ type WorkspaceView struct {
 	Overlay                          *Overlay
 	Status, Hint                     string
 	Notice                           Notice
+	quitNotice                       Notice
 	PriorityStatus                   bool
 	hover                            Focus
 }
@@ -282,6 +283,9 @@ func (w WorkspaceView) Render() string {
 	status := StatusText(w.Status)
 	if w.Notice.Text != "" && !headerNotice && !w.PriorityStatus {
 		status = w.Notice.View()
+	}
+	if w.quitNotice.Text != "" {
+		status = w.quitNotice.View()
 	}
 	c.Put(0, w.Height-1, status)
 	if x := w.Width - DisplayWidth(w.Hint); !w.Phone && x > DisplayWidth(status) {

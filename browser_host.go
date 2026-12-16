@@ -50,11 +50,7 @@ func (w *Workspace) browserAction(a BrowserAction) Command {
 	case "about":
 		return w.action("title")
 	case "copy":
-		text := w.Input.Value()
-		if w.Focus.Kind != "input" {
-			text = w.Panes[w.Active].Raw
-		}
-		return w.CopyText(CopyPane, text, w.Host.Copy)
+		return w.CopyText(CopyPane, w.focusedPaneText(), w.Host.Copy)
 	case "share":
 		return w.action("share")
 	case "paste":

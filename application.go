@@ -254,12 +254,18 @@ func (w *Workspace) handleEvent(msg any) Command {
 		}
 	case NoticeTick:
 		return w.Notice.Advance(v)
+	case quitNoticeTick:
+		cmd := w.quitNotice.Advance(NoticeTick(v))
+		if w.quitNotice.Text == "" {
+			w.cancelQuit()
+		}
+		return quitNoticeCommand(cmd)
 	case event.Pointer:
 		w.PanePending = false
 		if !w.Settings.Mouse {
 			return nil
 		}
-		w.QuitPending = false
+		w.cancelQuit()
 		if w.Invalid != "" {
 			if v.Kind == event.Press && v.Button == event.Left && v.Y == DisplayHeight(ConfigErrorHeading(w.Width, w.Invalid))+1 {
 				if v.X < 9 {
@@ -324,7 +330,7 @@ func (w *Workspace) handleEvent(msg any) Command {
 			}
 			w.Modal = ""
 			w.CancelCopy()
-			w.QuitPending = false
+			w.cancelQuit()
 			return Suspend
 		}
 		if w.Invalid != "" {
@@ -346,7 +352,7 @@ func (w *Workspace) handleEvent(msg any) Command {
 		if w.Modal != "" {
 			w.Modal = ""
 			w.CancelCopy()
-			w.QuitPending = false
+			w.cancelQuit()
 			return nil
 		}
 		return w.HandleKey(v)

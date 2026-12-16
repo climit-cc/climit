@@ -216,7 +216,7 @@ shortcuts:
 # highest output pane number selectable by a single digit.
 help: |-
   Shortcut keys:
-    Ctrl-C - twice to quit
+    Ctrl-C - copy focused pane, press again before the notice fades to quit
     Ctrl-G - give focused output to INPUT
     Ctrl-H - help pane
     Ctrl-L - clear and focus INPUT pane

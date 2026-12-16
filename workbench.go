@@ -158,6 +158,7 @@ type Workspace struct {
 	Menu                     string
 	Choice                   int
 	Notice                   Notice
+	quitNotice               Notice
 	QuitPending, PanePending bool
 	Status                   string
 	Browser                  bool
@@ -345,18 +346,16 @@ func (r Rect) Contains(x, y int) bool { return x >= r.X && x < r.X+r.W && y >= r
 func (w *Workspace) View(format func(int) string) WorkspaceView {
 	v := WorkspaceView{
 		Definition: w.Definition, Width: w.Width, Height: w.Height, Active: w.Active, Focus: w.Focus, Phone: w.PhoneOrientation() != "", Browser: w.Browser,
-		Maximized: w.Maximized, Status: w.Status, Notice: w.Notice, PriorityStatus: w.PanePending || w.QuitPending,
-		hover: w.hover,
-		Hint:  "Use Mouse or Tab key to navigate. Ctrl-H for Help.",
+		Maximized: w.Maximized, Status: w.Status, Notice: w.Notice, PriorityStatus: w.PanePending,
+		quitNotice: w.quitNotice,
+		hover:      w.hover,
+		Hint:       "Use Mouse or Tab key to navigate. Ctrl-H for Help.",
 	}
 	if hint := w.Definition.StatusHint; hint != nil {
 		v.Hint = strings.Join(strings.Fields(*hint), " ")
 	}
 	if w.PanePending {
 		v.Status = fmt.Sprintf("Focus pane: 0 INPUT, 1-%d OUTPUT; Esc cancels", min(9, w.Definition.MaxOutputs))
-	}
-	if w.QuitPending {
-		v.Status = "Press Ctrl-C again to save and quit"
 	}
 	offset, lines := w.Input.ScrollPosition()
 	v.Input = PaneView{Rect: w.InputRect, Body: w.Input.View(), Offset: offset, Lines: lines}

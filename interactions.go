@@ -140,10 +140,9 @@ func (w *Workspace) action(name string) Command {
 func (w *Workspace) HandleKey(k event.Key) Command {
 	key := k.String()
 	if key == "ctrl+c" && !w.QuitPending {
-		w.QuitPending = true
-		return nil
+		return w.copyPaneAndConfirmQuit()
 	}
-	w.QuitPending = false
+	w.cancelQuit()
 	if key == "ctrl+c" || key == w.Definition.Shortcuts["quit"] {
 		return w.action("quit")
 	}
