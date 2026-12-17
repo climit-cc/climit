@@ -42,7 +42,7 @@ type revision struct {
 }
 
 func (m *Model) revision() revision {
-	return revision{m.Value(), textarea.Position{Row: m.Line(), Col: m.Column()}}
+	return revision{m.Value(), m.CursorPosition()}
 }
 
 func remember(history []revision, entry revision) []revision {

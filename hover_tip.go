@@ -3,7 +3,11 @@
 
 package climit
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 const hoverTipDelay = time.Second
 
@@ -17,7 +21,7 @@ type hoverTip struct {
 type hoverTipTick uint64
 
 var buttonTips = map[string]string{
-	"title":       "About this application",
+	"main-menu":   "Task menu (Ctrl-Space)",
 	"config":      "Open workspace options",
 	"help":        "Show keyboard shortcuts and help",
 	"web":         "Open this session in the browser",
@@ -35,6 +39,49 @@ var buttonTips = map[string]string{
 	"X":           "Close output pane",
 	"close-side":  "Close this panel",
 	"quit":        "Save and quit",
+}
+
+func withShortcut(label, shortcut string) string {
+	if shortcut == "" {
+		return label
+	}
+	return label + " (" + shortcut + ")"
+}
+
+func shortcutLabel(key string) string {
+	return strings.NewReplacer("CTRL+", "Ctrl-", "ALT+", "Alt-",
+		"SHIFT+", "Shift-", "SUPER+", "Super-").Replace(strings.ToUpper(key))
+}
+
+func (w *Workspace) shortcutHint(action string) string {
+	key := w.Definition.Shortcuts[action]
+	if slices.Contains(w.Definition.IgnoredKeys, key) {
+		return ""
+	}
+	if letter, ok := strings.CutPrefix(key, "ctrl+"); ok && w.Browser {
+		if slices.Contains(w.Definition.Site.ReservedKeys, letter) ||
+			!slices.Contains(w.Definition.Site.ControlKeys, letter) {
+			return ""
+		}
+	}
+	return shortcutLabel(key)
+}
+
+func (w *Workspace) buttonTip(target Focus) string {
+	label := buttonTips[target.Kind]
+	switch target.Kind {
+	case "help":
+		return withShortcut(label, w.shortcutHint("help"))
+	case "quit":
+		return withShortcut(label, w.shortcutHint("quit"))
+	case "pane-config":
+		return withShortcut(label, w.shortcutHint("config"))
+	case "config":
+		if w.WorkspaceFocus == "output" && !w.Definition.hasOutputOptions() {
+			return withShortcut(label, w.shortcutHint("config"))
+		}
+	}
+	return label
 }
 
 func (w *Workspace) setHover(target Focus, enabled bool, text string) Command {

@@ -23,13 +23,33 @@ type Focus struct {
 	Slot int
 }
 
+// The trigram ☰ has conflicting cell widths across Unicode versions.
+const menuGlyph = "≡"
+
 func (d Definition) HeaderActions(browser bool) []HeaderAction {
-	actions := make([]HeaderAction, 0, len(d.Header))
+	actions := make([]HeaderAction, 0, len(d.Header)+1)
+	hasMenu := false
 	for _, action := range d.Header {
-		if browser && action.TerminalOnly {
+		if action.Action == "config" {
+			if !hasMenu {
+				actions = append(actions, HeaderAction{Action: "main-menu", Label: menuGlyph})
+				hasMenu = true
+			}
 			continue
 		}
+		if action.Action == "help" || browser && action.TerminalOnly {
+			continue
+		}
+		if action.Action == "web" && (action.Label == "Web" || action.Label == "Browser") {
+			action.Label = "↗"
+		}
+		if action.Action == "share" && action.Label == "Share" {
+			action.Label = "↑"
+		}
 		actions = append(actions, action)
+	}
+	if !hasMenu {
+		actions = append([]HeaderAction{{Action: "main-menu", Label: menuGlyph}}, actions...)
 	}
 	return actions
 }
@@ -46,9 +66,6 @@ func (d Definition) header(browser bool, visit func(x int, label, action string)
 }
 
 func (d Definition) HeaderHit(browser bool, column int) string {
-	if column >= 0 && column < ansi.StringWidth(d.Title) {
-		return "title"
-	}
 	hit := ""
 	d.header(browser, func(x int, label, action string) {
 		if column >= x && column < x+ansi.StringWidth(label) {
@@ -136,10 +153,10 @@ func (d Definition) outputHeading(slot, count, width int, format string, phone b
 	} else {
 		add(name, "")
 	}
-	add("["+format+" ▾]", "format")
 	if d.hasOutputOptions() {
-		add("[Options]", "pane-config")
+		add("["+menuGlyph+"]", "pane-config")
 	}
+	add("["+format+" ▾]", "format")
 	if controls {
 		for i := range len(paneControls) {
 			key := paneControls[i]
@@ -160,10 +177,11 @@ func (d Definition) FocusOrder(count, active int, browser, phone, sidebar, modal
 			if phone && i != active {
 				continue
 			}
-			targets = append(targets, Focus{"output", i}, Focus{"format", i})
+			targets = append(targets, Focus{"output", i})
 			if d.hasOutputOptions() {
 				targets = append(targets, Focus{"pane-config", i})
 			}
+			targets = append(targets, Focus{"format", i})
 			for j := 0; !phone && j < len(paneControls); j++ {
 				k := paneControls[j]
 				if d.paneControlEnabled(k, count) {
@@ -171,9 +189,6 @@ func (d Definition) FocusOrder(count, active int, browser, phone, sidebar, modal
 				}
 			}
 		}
-	}
-	if !browser {
-		targets = append(targets, Focus{Kind: "title"})
 	}
 	for _, action := range d.HeaderActions(browser) {
 		targets = append(targets, Focus{Kind: action.Action})
@@ -204,6 +219,7 @@ type MenuView struct {
 	Rect     Rect
 	Choices  []string
 	Selected int
+	Disabled []bool
 }
 
 func (m MenuView) Hit(x, y int) (int, bool) {
@@ -223,7 +239,11 @@ func (m MenuView) draw(c *Canvas) {
 		if i == m.Selected {
 			prefix = "› "
 		}
-		rows = append(rows, prefix+m.Choices[i])
+		label := prefix + m.Choices[i]
+		if i < len(m.Disabled) && m.Disabled[i] {
+			label = Muted(label)
+		}
+		rows = append(rows, label)
 	}
 	rows = append(rows, "Enter: select  Esc: cancel")
 	for i, line := range rows {
@@ -256,7 +276,7 @@ type WorkspaceView struct {
 
 func (w WorkspaceView) Render() string {
 	c := NewCanvas(w.Width, w.Height)
-	c.Put(0, 0, styledTitle(w.Definition.Title, w.hover.Kind == "title" || w.Focus.Kind == "title"))
+	c.Put(0, 0, Title(w.Definition.Title))
 	noticeX := w.Definition.header(w.Browser, func(x int, label, action string) {
 		c.Put(x, 0, button(label, w.Focus.Kind == action, w.hover == (Focus{Kind: action})))
 	})
@@ -308,7 +328,7 @@ func (w WorkspaceView) Render() string {
 		title := "OPTIONS"
 		switch s.Kind {
 		case "help":
-			title = "HELP"
+			title = "SHORTCUTS"
 			rows = strings.Split(Wrap(strings.Join(rows, "\n"), max(1, s.Rect.W-3)), "\n")
 		case "output":
 			title = fmt.Sprintf("OPTIONS OUTPUT-%d", w.Active+1)
@@ -362,8 +382,10 @@ func Muted(text string) string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(text)
 }
 
+const menuBackground = ansi.IndexedColor(235)
+
 func MenuLine(text string, width int) string {
-	return lipgloss.NewStyle().Width(width).MaxWidth(width).Background(lipgloss.Color("235")).Render(ansi.Truncate(text, width, ""))
+	return lipgloss.NewStyle().Width(width).MaxWidth(width).Background(menuBackground).Render(ansi.Truncate(text, width, ""))
 }
 func Wrap(text string, width int) string              { return ansi.Wrap(text, width, "") }
 func DisplayWidth(text string) int                    { return ansi.StringWidth(text) }

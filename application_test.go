@@ -36,7 +36,9 @@ panels:
     args: [--order, '{value}']
 header: [{action: help, label: Guide}]
 shortcuts: {config: ctrl+o}
-help: Count words or lines.
+help: |-
+  Count words or lines.
+  Ctrl-H - help pane
 input: some words
 `
 	workspace, err := climit.New([]byte(config), func(_ context.Context, _ int, input string, args []string) (string, error) {
@@ -74,10 +76,19 @@ input: some words
 	key(event.KeyUp)
 	apply(key(event.KeyEnter), "-w --total: some words")
 	key(event.KeyEscape)
-	workspace.SetFocus(climit.Focus{Kind: "help"})
+	workspace.SetFocus(climit.Focus{Kind: "main-menu"})
 	key(event.KeyEnter)
-	if got := climit.PlainText(workspace.Screen().Content); !strings.Contains(got, "Count words or lines.") || !strings.Contains(got, "[Guide]") {
+	key(event.KeyDown)
+	key(event.KeyDown)
+	key(event.KeyEnter)
+	got := climit.PlainText(workspace.Screen().Content)
+	if strings.Contains(got, "[Guide]") {
 		t.Fatal(got)
+	}
+	for _, want := range []string{"Count words or lines.", "SHORTCUTS", "Ctrl-H - help for shortcuts"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
 	}
 }
 

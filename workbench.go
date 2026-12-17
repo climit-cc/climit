@@ -11,16 +11,18 @@ import (
 
 	"github.com/climit-cc/climit/event"
 	"github.com/climit-cc/climit/textarea"
+	bubbles "github.com/yaml/bubbles/v2/textarea"
 )
 
 // WorkspaceSettings holds the part of a session shared by all applications.
 type WorkspaceSettings struct {
-	Layover bool    `yaml:"layover-options"`
-	Mouse   bool    `yaml:"mouse"`
-	Live    bool    `yaml:"live"`
-	Layout  string  `yaml:"layout"`
-	Count   int     `yaml:"output-count"`
-	Split   float64 `yaml:"split,omitempty"`
+	Layover     bool    `yaml:"layover-options"`
+	Mouse       bool    `yaml:"mouse"`
+	Live        bool    `yaml:"live"`
+	Layout      string  `yaml:"layout"`
+	Count       int     `yaml:"output-count"`
+	Split       float64 `yaml:"split,omitempty"`
+	OpenFilters *string `yaml:"open-filters,omitempty"`
 }
 
 func (d Definition) Defaults() WorkspaceSettings {
@@ -128,6 +130,7 @@ type Workspace struct {
 	Field                    *FieldInput
 	applyField               func(string) Command
 	SessionPath, EditorPath  string
+	inputEditorPosition      bubbles.Position
 	ResumeRuns               []bool
 	Host                     *BrowserHost
 	Revision                 int
@@ -139,6 +142,9 @@ type Workspace struct {
 	RepositoryLink           func(bool)
 	Modal, ModalTitle        string
 	about                    *aboutDialog
+	textFile                 *textFileDialog
+	openedText               openedTextFile
+	textSaving               bool
 	copyGeneration           int
 	Bindings                 Bindings
 	Definition               *Definition
@@ -154,6 +160,7 @@ type Workspace struct {
 	hover                    Focus
 	hoverTip                 hoverTip
 	Sidebar, WorkspaceFocus  string
+	helpReturnFocus          Focus
 	Width, Height            int
 	InputRect, SideRect      Rect
 	grid                     gridShape
@@ -271,16 +278,24 @@ func (w *Workspace) Navigate(back bool) {
 }
 
 func (w *Workspace) OpenSide(kind string) {
-	defer w.arrange()
-	if w.Sidebar == kind && kind != "output" {
-		w.Sidebar = ""
-		w.SetFocus(Focus{"output", w.Active})
-	} else {
-		w.Sidebar = kind
-		w.SetFocus(Focus{Kind: "side"})
-	}
 	w.Scroll = 0
 	w.ManualScroll = false
+	if w.Sidebar == kind && kind != "output" {
+		w.dismissSide()
+	} else {
+		if kind == "help" {
+			w.helpReturnFocus = w.Focus
+			if w.Focus.Kind == "side" {
+				w.helpReturnFocus = Focus{Kind: "output", Slot: w.Active}
+				if w.WorkspaceFocus == "input" {
+					w.helpReturnFocus = Focus{Kind: "input"}
+				}
+			}
+		}
+		w.Sidebar = kind
+		w.SetFocus(Focus{Kind: "side"})
+		w.arrange()
+	}
 }
 
 func (w *Workspace) FocusDigit(key string) bool {
@@ -322,13 +337,37 @@ func (w *Workspace) ReadPane(msg any, changed func() Command) Command {
 func (w *Workspace) Page(direction int) {
 	switch w.Focus.Kind {
 	case "input":
-		w.Input.Scroll(direction * max(1, w.InputRect.H-4))
+		w.scrollInputPage(direction * max(1, w.InputRect.H-4))
 	case "side":
 		w.Scroll += direction * max(1, w.SideRect.H-4)
 		w.ManualScroll = true
 	case "output", "format", "pane-config", "<", ">", "+", "X":
 		v := &w.Panes[w.Active].View
 		v.SetYOffset(v.YOffset() + direction*max(1, v.Height()-1))
+	}
+}
+
+func (w *Workspace) scrollInputPage(rows int) {
+	w.Input.Scroll(rows)
+	w.Input.Click(0, 0)
+}
+
+func (w *Workspace) scrollPaneToEdge(bottom bool) {
+	switch w.Focus.Kind {
+	case "input", "insert-tab", "undo", "redo", "clear":
+		offset, height := w.Input.ScrollPosition()
+		target := 0
+		if bottom {
+			target = height
+		}
+		w.scrollInputPage(target - offset)
+	case "output", "format", "pane-config", "<", ">", "+", "X":
+		view := &w.Panes[w.Active].View
+		if bottom {
+			view.GotoBottom()
+		} else {
+			view.GotoTop()
+		}
 	}
 }
 
@@ -393,12 +432,15 @@ func (w *Workspace) MenuRect(row, count int) Rect {
 	anchorY := w.SideRect.Y + 2 + row - w.Scroll
 	if w.Menu == "format" || w.Menu == "output-select" {
 		r := w.Panes[w.Active].Rect
-		x, anchorY = r.X+10, r.Y+1
-		if w.PhoneOrientation() != "" {
-			x += 4
-		}
-		if w.Menu == "output-select" {
-			x = r.X + 1
+		x, anchorY = r.X+1, r.Y+1
+		if w.Menu == "format" {
+			format := w.Definition.Formats[w.Bindings.Format(w.Active)].Label
+			w.Definition.outputHeading(w.Active, w.Settings.Count, r.W, format,
+				w.PhoneOrientation() != "", func(column int, _, action string, _ bool) {
+					if action == "format" {
+						x += column
+					}
+				})
 		}
 	}
 	y := anchorY + 1

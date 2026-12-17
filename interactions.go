@@ -3,11 +3,7 @@
 
 package climit
 
-import (
-	"strings"
-
-	"github.com/climit-cc/climit/event"
-)
+import "github.com/climit-cc/climit/event"
 
 // Bindings supplies the application's named commands and settings controls.
 // Header buttons and shortcuts use the same action IDs.
@@ -46,8 +42,17 @@ func (w *Workspace) dismissMenu() {
 }
 
 func (w *Workspace) dismissSide() {
+	focus := Focus{Kind: "output", Slot: w.Active}
+	if w.Sidebar == "help" {
+		if w.Focus.Kind != "side" {
+			focus = w.Focus
+		} else if w.helpReturnFocus.Kind != "" && w.helpReturnFocus.Slot < w.Settings.Count {
+			focus = w.helpReturnFocus
+		}
+		w.helpReturnFocus = Focus{}
+	}
 	w.Sidebar = ""
-	w.SetFocus(Focus{"output", w.Active})
+	w.SetFocus(focus)
 	w.arrange()
 }
 
@@ -64,8 +69,10 @@ func (w *Workspace) action(name string) Command {
 		if w.Bindings.EncodeSession != nil {
 			return w.EditSettings()
 		}
-	case "title":
+	case "about":
 		w.openAbout()
+	case "main-menu":
+		return w.openMainMenu()
 	case "web":
 		if w.Bindings.ShareSession != nil {
 			return w.OpenWeb()
@@ -165,6 +172,16 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 	if key == "ctrl+c" || key == w.Definition.Shortcuts["quit"] {
 		return w.action("quit")
 	}
+	if key == "ctrl+space" {
+		if w.Menu != "main" {
+			w.dismissMenu()
+			return w.action("main-menu")
+		}
+		return nil
+	}
+	if w.Menu == "main" {
+		return w.mainMenuKey(key)
+	}
 	if w.Menu != "" {
 		switch key {
 		case "esc":
@@ -184,6 +201,18 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 		return nil
 	}
 	switch key {
+	case "ctrl+o":
+		if w.Focus.Kind == "input" {
+			if w.Browser && w.Host != nil && w.Host.OpenFocusedText != nil {
+				w.Host.OpenFocusedText()
+				return nil
+			}
+			if !w.Browser {
+				return w.chooseMainMenu(menuOpen)
+			}
+		}
+	case "ctrl+s":
+		return w.saveFocusedText()
 	case "tab", "shift+tab":
 		w.Navigate(key == "shift+tab")
 		return nil
@@ -193,8 +222,13 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 	case "pgdown":
 		w.Page(1)
 		return nil
+	case "home", "end":
+		w.scrollPaneToEdge(key == "end")
+		return nil
 	case "esc":
-		if w.Maximized {
+		if w.Sidebar == "help" {
+			w.dismissSide()
+		} else if w.Maximized {
 			w.Maximized = false
 			w.arrange()
 		} else if w.Sidebar != "" {
@@ -211,10 +245,8 @@ func (w *Workspace) HandleKey(k event.Key) Command {
 				w.dismissSide()
 			}
 			w.SetFocus(Focus{Kind: "input"})
-			label := strings.NewReplacer("CTRL+", "Ctrl-", "ALT+", "Alt-",
-				"SHIFT+", "Shift-", "SUPER+", "Super-").Replace(strings.ToUpper(key))
 			return confirmNoticeCommand(w.confirmNotice.Show(
-				"INPUT Focused. Press " + label + " again to Clear."))
+				"INPUT Focused. Press " + shortcutLabel(key) + " again to Clear."))
 		}
 		if name == "config" {
 			switch w.Focus.Kind {
@@ -303,7 +335,7 @@ func (w *Workspace) outputActionAt(slot, x, y int) (string, bool) {
 
 func (w *Workspace) hoverAction(v event.Pointer) (Focus, bool) {
 	if v.Button != event.NoButton || !w.Settings.Mouse || w.Menu != "" ||
-		w.Modal != "" || w.Transfer != nil || w.Invalid != "" || w.Editing ||
+		w.Modal != "" || w.Transfer != nil || w.textFile != nil || w.Invalid != "" || w.Editing ||
 		(w.Sidebar != "" && w.SideOverlay() && !w.SideRect.Contains(v.X, v.Y)) {
 		return Focus{}, false
 	}
@@ -340,6 +372,14 @@ func (w *Workspace) HandlePointer(v event.Pointer) Command {
 	}
 	if w.Menu != "" {
 		if v.Button != event.Left {
+			return nil
+		}
+		if w.Menu == "main" {
+			if i, ok := w.mainMenuView().Hit(v.X, v.Y); ok {
+				return w.chooseMainMenu(w.taskMenuItems()[i].id)
+			}
+			w.Menu = ""
+			w.restoreTextPane()
 			return nil
 		}
 		menu := w.Bindings.MenuView()

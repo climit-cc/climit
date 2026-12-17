@@ -124,10 +124,12 @@ This loader supports definition versions from `v0.2.0` inclusive to
 definition.
 Existing unversioned definitions still use the legacy flat keys.
 
-The title opens an About dialog in both the terminal and browser.
-Set `about` in `climit.yaml` to describe what the workspace does.
-The dialog links to climit.cc and includes a project link when
-`site.repository-url` is configured.
+About in the task menu opens a dialog in both the terminal and browser.
+Use an `about: |` block in `climit.yaml` for its full content.
+HTTP and HTTPS URLs on their own lines, optionally preceded by `* `, become
+clickable links.
+When `about` is omitted, CLImiT supplies a default description, a link to
+climit.cc, and a project link if `site.repository-url` is configured.
 
 The input pane has Insert Tab (`[⟶]`), Undo, Redo, and Clear controls in its
 upper-right corner.
@@ -183,6 +185,28 @@ make example-run
 printf 'hello there\n' | go run ./examples/text/cmd --upper
 go test ./...
 ```
+
+Open the `[≡]` menu for About, Options, Shortcuts, and text files.
+Open loads a file into Input and enables Save for that file.
+In the terminal, Open prefills the opened filename when one is available.
+Type a path or use Browse Files, which starts in the current working directory.
+Use the `open-filters` list in `climit.yaml` to prefill Filters in the Open
+dialog, for example `open-filters: [.yaml, .yml, .ys, .json]`.
+Browse files shows matching files and keeps directories available for navigation.
+Use extensions such as `.yaml` or filename patterns such as `foo.*`.
+An empty or omitted list allows all files.
+Choose Clear filters to allow every file in the picker, or type a path directly
+to open a file outside the filters.
+The session remembers your filter selection.
+Default filters resets the selection to the definition's defaults.
+A file passed as a terminal startup argument works the same way.
+Save to writes a copy of the focused input or output pane.
+The browser offers Download where a save-location picker is unavailable.
+Save appears in browsers that support writing back to the opened file.
+Ctrl-S saves Input to its opened file, or exports the focused pane when a
+file picker or download is needed.
+Show CLI cmd copies the active output command with the opened filename.
+Save any input edits first if the command should use them.
 
 Use `profile.New(definition, profile.Services{})` for session storage,
 editable options, settings transfers and sharing.

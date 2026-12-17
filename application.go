@@ -170,8 +170,19 @@ func (w *Workspace) Handle(msg any) Command {
 			}
 		}
 		if v.Kind == event.Motion {
+			if w.textFile != nil && w.Settings.Mouse && v.Button == event.NoButton {
+				id, enabled := w.textFileButtonAt(v, w.textFileInterior())
+				return w.setHover(Focus{Kind: "text-file-button", Slot: id}, enabled, "")
+			}
+			if w.Menu == "main" && w.Settings.Mouse && v.Button == event.NoButton {
+				menu := w.mainMenuView()
+				if i, ok := menu.Hit(v.X, v.Y); ok {
+					enabled := i >= len(menu.Disabled) || !menu.Disabled[i]
+					return w.setHover(Focus{Kind: "task-menu-item", Slot: i}, enabled, menu.Choices[i])
+				}
+			}
 			target, enabled := w.hoverAction(v)
-			return w.setHover(target, enabled, buttonTips[target.Kind])
+			return w.setHover(target, enabled, w.buttonTip(target))
 		}
 		w.setHover(Focus{}, false, "")
 	case event.Key, event.Paste, event.Size, event.Resume, event.Blur, BrowserAction:
@@ -204,6 +215,30 @@ func (w *Workspace) Handle(msg any) Command {
 }
 
 func (w *Workspace) handleEvent(msg any) Command {
+	if result, ok := msg.(textFileResult); ok {
+		return w.finishTextFile(result)
+	}
+	if result, ok := msg.(textPickerResult); ok {
+		if w.textFile != nil && w.textFile.picker == result.picker {
+			w.finishTextPickerRead(result)
+		}
+		return nil
+	}
+	if w.textFile != nil {
+		switch v := msg.(type) {
+		case event.Key, event.Paste:
+			return w.handleTextFile(msg)
+		case event.Pointer:
+			if w.Settings.Mouse {
+				return w.clickTextFile(v)
+			}
+			return nil
+		}
+		if event.IsBlink(msg) {
+			return w.handleTextFile(msg)
+		}
+	}
+
 	if d := w.Transfer; d != nil {
 		switch v := msg.(type) {
 		case event.Pointer:
@@ -395,15 +430,25 @@ func (w *Workspace) Screen() Screen {
 	if w.Field != nil {
 		prompt, focused = w.Field.View(), true
 	}
+	if w.Host != nil {
+		visible := w.Transfer == nil && w.Modal == "" && w.Invalid == "" &&
+			w.about == nil && !w.Editing && w.Menu == ""
+		switch {
+		case w.Host.TaskMenu != nil:
+			w.Host.TaskMenu(w.menuColumn(), visible, w.textFileDirty(), w.WorkspaceFocus != "output", w.taskMenuItems())
+		case w.Host.TextMenu != nil:
+			w.Host.TextMenu(w.menuColumn(), visible, w.textFileDirty(), w.WorkspaceFocus != "output", mainMenuItems[:menuShare])
+		}
+	}
 	if w.RepositoryLink != nil {
-		w.RepositoryLink(w.Transfer == nil && w.Modal == "" && w.Invalid == "" && w.about == nil)
+		w.RepositoryLink(w.Transfer == nil && w.Modal == "" && w.Invalid == "" && w.about == nil && !w.Editing && w.Menu == "")
 	}
 	if w.Host != nil && w.Host.Hover != nil {
 		w.Host.Hover(w.pointerHovered())
 	}
 	if w.InputArea != nil {
 		r := w.InputRect
-		edit := w.Sidebar == "" && w.Menu == "" && w.Modal == "" && w.Transfer == nil && w.about == nil
+		edit := w.Sidebar == "" && w.Menu == "" && w.Modal == "" && w.Transfer == nil && w.about == nil && w.textFile == nil
 		if !edit {
 			r = Rect{}
 		}
@@ -422,6 +467,9 @@ func (w *Workspace) Screen() Screen {
 		content = w.Preview(w.ModalTitle, w.Modal, prompt, w.ConfigEdit.Failure != "")
 	default:
 		view := w.WorkspaceView()
+		if w.textFile != nil {
+			view.Overlay = w.textFileView()
+		}
 		if w.Transfer != nil {
 			r, box := w.Transfer.View()
 			view.Overlay = &Overlay{Rect: r, Body: box}
@@ -441,7 +489,10 @@ func (w *Workspace) WorkspaceView() WorkspaceView {
 		}
 		view.Side = SidebarView{Rect: w.SideRect, Kind: w.Sidebar, Selected: selected, Rows: w.Bindings.SideRows(), Scroll: &w.Scroll, Manual: w.ManualScroll}
 	}
-	if w.Menu != "" {
+	if w.Menu == "main" {
+		menu := w.mainMenuView()
+		view.Menu = &menu
+	} else if w.Menu != "" {
 		menu := w.Bindings.MenuView()
 		view.Menu = &menu
 	}
@@ -460,31 +511,40 @@ func (d Definition) NewInput() *textarea.Model {
 // TerminalInput selects the operand, piped data, or the definition's example.
 // The boolean reports an explicit input that should take priority over a session.
 func (d Definition) TerminalInput(operand string, useDefault bool) (*textarea.Model, bool, error) {
+	input, explicit, _, err := d.terminalInput(operand, useDefault)
+	return input, explicit, err
+}
+
+func (d Definition) terminalInput(operand string, useDefault bool) (*textarea.Model, bool, openedTextFile, error) {
 	input := d.NewInput()
+	var opened openedTextFile
 	if useDefault {
-		return input, false, nil
+		return input, false, opened, nil
 	}
 	if operand != "" && operand != "-" {
 		data, err := os.ReadFile(operand)
 		if err != nil {
-			return nil, false, err
+			return nil, false, opened, err
 		}
 		input.SetValue(string(data))
-		return input, true, nil
+		if info, err := os.Stat(operand); err == nil && info.Mode().IsRegular() {
+			opened = openedTextFile{path: operand, baseline: input.Value()}
+		}
+		return input, true, opened, nil
 	}
 	stat, err := os.Stdin.Stat()
 	if err != nil {
-		return nil, false, err
+		return nil, false, opened, err
 	}
 	if stat.Mode()&os.ModeCharDevice == 0 {
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
-			return nil, false, err
+			return nil, false, opened, err
 		}
 		if len(data) > 0 || operand == "-" {
 			input.SetValue(string(data))
-			return input, true, nil
+			return input, true, opened, nil
 		}
 	}
-	return input, operand != "", nil
+	return input, operand != "", opened, nil
 }

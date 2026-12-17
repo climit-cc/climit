@@ -353,39 +353,51 @@ type StartInput struct {
 func StartSessionWithInput[S, O any](d *Definition, args, formats []string, example bool,
 	source StartInput, open func(*textarea.Model) (*SessionApplication[S, O], error), parse func([]string) (O, error),
 ) error {
-	if len(formats) > d.MaxOutputs {
-		return fmt.Errorf("TUI accepts at most %d output format flags", d.MaxOutputs)
-	}
-	flags, operand, err := d.SplitInputArgs(args)
+	w, err := prepareTerminalSession(d, args, formats, example, source, open, parse)
 	if err != nil {
 		return err
 	}
+	return RunTerminal(w)
+}
+
+func prepareTerminalSession[S, O any](d *Definition, args, formats []string, example bool,
+	source StartInput, open func(*textarea.Model) (*SessionApplication[S, O], error), parse func([]string) (O, error),
+) (*Workspace, error) {
+	if len(formats) > d.MaxOutputs {
+		return nil, fmt.Errorf("TUI accepts at most %d output format flags", d.MaxOutputs)
+	}
+	flags, operand, err := d.SplitInputArgs(args)
+	if err != nil {
+		return nil, err
+	}
 	if source.File != "" && source.Literal != nil || operand != "" && (source.File != "" || source.Literal != nil) {
-		return fmt.Errorf("conflicting startup input sources")
+		return nil, fmt.Errorf("conflicting startup input sources")
 	}
 	if source.File != "" {
 		operand = source.File
 	}
-	explicit := source.File != "" || source.Literal != nil
+	explicit := source.File != "" || source.Literal != nil || (operand != "" && operand != "-")
 	var input *textarea.Model
 	var external bool
+	var opened openedTextFile
 	if source.Literal != nil {
 		input, external = d.NewInput(), true
 		input.SetValue(*source.Literal)
 	} else {
-		input, external, err = d.TerminalInput(operand, example && !explicit)
+		input, external, opened, err = d.terminalInput(operand, example && !explicit)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	text := input.Value()
 	s, err := open(input)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if external && (!example || explicit) {
 		input.SetValue(text)
 		input.ResetHistory()
+		s.openedText = opened
 		doc := s.document()
 		if doc.Input != text {
 			doc.Input = text
@@ -402,7 +414,7 @@ func StartSessionWithInput[S, O any](d *Definition, args, formats []string, exam
 		for i := range max(1, len(formats)) {
 			o, err := parse(flags)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if len(formats) > 0 {
 				*s.adapter.Format(&o) = formats[i]
@@ -411,5 +423,5 @@ func StartSessionWithInput[S, O any](d *Definition, args, formats []string, exam
 		}
 		s.SyncSession()
 	}
-	return RunTerminal(s.Workspace)
+	return s.Workspace, nil
 }

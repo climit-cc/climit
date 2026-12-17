@@ -121,6 +121,7 @@ const (
 	KeyBackspace = tea.KeyBackspace
 	KeyUp        = tea.KeyUp
 	KeyDown      = tea.KeyDown
+	KeyHome      = tea.KeyHome
 	KeyEnd       = tea.KeyEnd
 	KeyEnter     = tea.KeyEnter
 	KeyEscape    = tea.KeyEscape

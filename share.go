@@ -121,10 +121,12 @@ func (w *Workspace) ImportShare(text string) (bool, Command) {
 		w.Status = err.Error()
 		return true, nil
 	}
+	w.SetFocus(Focus{Kind: "input"})
+	w.Input.GotoTop()
 	if w.Host != nil && w.Host.ShareLoaded != nil {
 		w.Host.ShareLoaded(text)
 	}
-	return true, Batch(cmd, w.Notice.Show("Imported"))
+	return true, Batch(cmd, w.Notice.Show("Share URL imported"))
 }
 
 func (w *Workspace) OpenWeb() Command {

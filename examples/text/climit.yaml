@@ -4,10 +4,14 @@ climit: v0.2.0
 # Application name displayed in the TUI and used as the session version key.
 title: text
 
-# Description shown when opening About from the title.
+# Full content of the About dialog.
 about: |
   Edit text and compare transformations side by side.
   Try uppercase, reverse, split, or rainbow on the same input.
+
+  See also:
+  * https://github.com/climit-cc/climit
+  * https://climit.cc/
 
 # Initial workspace layout ID.
 layout: grid
@@ -134,11 +138,12 @@ panel-hints:
 panels:
   # Workspace-wide settings and the action to reset the session.
   global:
-  - {field: live, label: Live run, terminal-only: true}
-  - {field: mouse, label: Mouse support, gap: true, terminal-only: true}
   - {field: count, label: Output panes, gap: true}
   - {field: layout, label: Layout, gap: true}
+  - {field: input-icons, label: Input icons, gap: true}
   - {field: layover, label: Modal layover, gap: true}
+  - {field: mouse, label: Mouse support, gap: true, terminal-only: true}
+  - {field: live, label: Live run, gap: true, terminal-only: true}
   - {field: reset, label: Full Reset, gap: true}
 
   # Settings and actions for the focused output pane.
@@ -168,7 +173,7 @@ panels:
 header:
 - {action: config, label: Options}
 - {action: help, label: Help}
-- {action: web, label: Web, terminal-only: true}
+- {action: web, label: Browser, terminal-only: true}
 - {action: share, label: Share}
 
 # Map TUI action IDs to key combinations.
@@ -184,9 +189,6 @@ shortcuts:
 
   # Run all visible outputs.
   run: ctrl+r
-
-  # Show and copy the command for the active output.
-  command: ctrl+s
 
   # Cycle through the configured layouts.
   layout: ctrl+n
@@ -215,18 +217,20 @@ shortcuts:
 # Text of the TUI Help pane. The profile replaces {last-pane-key} with the
 # highest output pane number selectable by a single digit.
 help: |-
+  Choose Show CLI cmd from the application menu to copy the active output command.
+
   Shortcut keys:
     Ctrl-C - copy focused pane, press again before the notice fades to quit
     Ctrl-G - give focused output to INPUT
-    Ctrl-H - help pane
-    Ctrl-L - focus input, press again before the notice fades to clear
+    Ctrl-H - help for shortcuts
+    Ctrl-L - focus input, twice to clear
     Ctrl-N - next layout configuration
-    Ctrl-O - option settings pane
+    Ctrl-O - open a file or edit options
     Ctrl-P + 0   - focus INPUT pane
     Ctrl-P + 1…{last-pane-key} - focus OUTPUT-# pane
     Ctrl-Q - save and quit
     Ctrl-R - run all visible outputs
-    Ctrl-S - show and copy the CLI command for the active output
+    Ctrl-S - save the focused pane
     Ctrl-T - insert a hard tab in INPUT
     Ctrl-V - open pane in editor (default vim)
     Ctrl-X - toggle max view for current pane
@@ -276,18 +280,9 @@ session:
 # to the TUI. icon selects a browser icon. input-only limits visibility to
 # the input pane's editing context.
 toolbar:
-- label: Option settings
-  key: o
-  icon: options
 - label: Next layout
   key: n
   icon: layout
 - label: Open pane in editor
   key: v
   icon: edit
-- label: Maximize pane
-  key: x
-  icon: maximize
-- label: Show CLI command
-  key: s
-  icon: command

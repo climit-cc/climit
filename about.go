@@ -13,58 +13,97 @@ import (
 const climitURL = "https://climit.cc/"
 
 type aboutDialog struct {
-	title, description string
-	links              []aboutLink
-	selected, scroll   int
+	title            string
+	body             []aboutLine
+	links            []aboutLink
+	selected, scroll int
 }
 
 type aboutLink struct{ label, url string }
+type aboutLine struct {
+	text string
+	link int
+}
 
 func (w *Workspace) openAbout() {
-	title := "About '" + w.Definition.Title + "':"
 	description := strings.TrimSpace(w.Definition.About)
+	title, repository := "", ""
 	if description == "" {
+		title = "About '" + w.Definition.Title + "':"
 		description = "Edit input and compare command outputs in this CLImiT workspace."
-	}
-	repository := strings.TrimSpace(w.RepositoryURL)
-	if u, err := url.Parse(repository); err != nil || u.Hostname() == "" ||
-		(u.Scheme != "https" && u.Scheme != "http") {
-		repository = ""
+		repository = aboutURL(strings.TrimSpace(w.RepositoryURL))
 	}
 	if w.Host != nil && w.Host.About != nil {
 		w.Host.About(title, description, repository)
 		return
 	}
-	var links []aboutLink
-	if repository != "" {
-		links = append(links, aboutLink{"[Project repository]", repository})
+	d := &aboutDialog{title: title, selected: -1}
+	for _, text := range strings.Split(description, "\n") {
+		if title == "" {
+			target := strings.TrimPrefix(strings.TrimSpace(text), "* ")
+			if target = aboutURL(target); target != "" {
+				d.addLink(text, target)
+				continue
+			}
+		}
+		d.body = append(d.body, aboutLine{text: text, link: -1})
 	}
-	links = append(links, aboutLink{"[Visit climit.cc]", climitURL}, aboutLink{label: "[Close]"})
-	w.about = &aboutDialog{title: title, description: description, links: links, selected: -1}
+	if title != "" {
+		d.body = append(d.body, aboutLine{link: -1})
+		if repository != "" {
+			d.addLink("[Project repository]", repository)
+			d.body = append(d.body, aboutLine{link: -1})
+		}
+		d.addLink("[Visit climit.cc]", climitURL)
+	}
+	d.links = append(d.links, aboutLink{label: "[Close]"})
+	w.about = d
+}
+
+func aboutURL(text string) string {
+	u, err := url.Parse(text)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") ||
+		u.Hostname() == "" || len(strings.Fields(text)) != 1 {
+		return ""
+	}
+	return text
+}
+
+func (d *aboutDialog) addLink(label, target string) {
+	d.body = append(d.body, aboutLine{text: label, link: len(d.links)})
+	d.links = append(d.links, aboutLink{label, target})
 }
 
 type aboutLayout struct {
-	rect        Rect
-	description []string
+	rect     Rect
+	rows     []aboutLine
+	linkRows []int
 }
 
 func (l aboutLayout) visible() int { return max(0, l.rect.H-3) }
 
-func (l aboutLayout) linkRow(index int) int { return len(l.description) + 2*index }
-
 func (d *aboutDialog) layout(width, height int) aboutLayout {
 	w := min(width, 66)
-	lines := append([]string{""}, strings.Split(Wrap(d.description, max(1, w-2)), "\n")...)
-	lines = append(lines, "")
-	layout := aboutLayout{description: lines}
-	h := min(height, 4+layout.linkRow(len(d.links)-2))
+	var layout aboutLayout
+	for _, line := range d.body {
+		wrapped := ""
+		if line.link >= 0 {
+			layout.linkRows = append(layout.linkRows, len(layout.rows))
+			wrapped = WrapOutput(line.text, max(1, w-2))
+		} else {
+			wrapped = Wrap(line.text, max(1, w-2))
+		}
+		for _, text := range strings.Split(wrapped, "\n") {
+			layout.rows = append(layout.rows, aboutLine{text: text, link: line.link})
+		}
+	}
+	h := min(height, 3+len(layout.rows))
 	layout.rect = Rect{(width - w) / 2, (height - h) / 2, w, h}
 	return layout
 }
 
 func (d *aboutDialog) limitScroll(layout aboutLayout) {
-	total := layout.linkRow(len(d.links)-2) + 1
-	d.scroll = min(max(0, d.scroll), max(0, total-layout.visible()))
+	d.scroll = min(max(0, d.scroll), max(0, len(layout.rows)-layout.visible()))
 }
 
 // closeColumn is measured from the dialog's inside left edge.
@@ -76,16 +115,17 @@ func (w *Workspace) renderAbout() string {
 	d := w.about
 	layout := d.layout(w.Width, w.Height)
 	d.limitScroll(layout)
-	rows := append([]string(nil), layout.description...)
+	var rows []string
 	closeIndex := len(d.links) - 1
-	for i, link := range d.links[:closeIndex] {
-		if i > 0 {
-			rows = append(rows, "")
+	for _, row := range layout.rows[d.scroll:min(len(layout.rows), d.scroll+layout.visible())] {
+		text := row.text
+		if row.link >= 0 {
+			text = button(text, d.selected == row.link, w.hover == (Focus{"about", row.link}))
 		}
-		rows = append(rows, button(link.label, d.selected == i, w.hover == (Focus{"about", i})))
+		rows = append(rows, text)
 	}
 	c := NewCanvas(w.Width, w.Height)
-	body := strings.Join(rows[d.scroll:min(len(rows), d.scroll+layout.visible())], "\n")
+	body := strings.Join(rows, "\n")
 	closeColumn := d.closeColumn(layout)
 	title := Clip(d.title, max(0, closeColumn-1), "")
 	heading := Title(title) + strings.Repeat(" ", closeColumn-DisplayWidth(title)) +
@@ -124,7 +164,7 @@ func (w *Workspace) handleAbout(msg any) (Command, bool) {
 				d.selected--
 			}
 			if d.selected < count-1 {
-				row := layout.linkRow(d.selected)
+				row := layout.linkRows[d.selected]
 				d.scroll = min(row, max(d.scroll, row-layout.visible()+1))
 			}
 		case "up":
@@ -191,11 +231,10 @@ func (d *aboutDialog) hit(layout aboutLayout, x, y int) int {
 		return last
 	}
 	row := y - r.Y - 2
-	linkRow := row + d.scroll - len(layout.description)
-	if row >= 0 && row < layout.visible() && linkRow >= 0 && linkRow%2 == 0 {
-		i := linkRow / 2
-		if i < last && col < DisplayWidth(d.links[i].label) {
-			return i
+	if row >= 0 && row < layout.visible() && row+d.scroll < len(layout.rows) {
+		line := layout.rows[row+d.scroll]
+		if col < DisplayWidth(line.text) {
+			return line.link
 		}
 	}
 	return -1

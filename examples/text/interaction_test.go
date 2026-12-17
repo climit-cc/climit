@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	climit "github.com/climit-cc/climit"
 	"github.com/climit-cc/climit/event"
 	"github.com/climit-cc/climit/examples/text"
@@ -53,10 +54,10 @@ func TestHeaderHoverDoesNotActivateControls(t *testing.T) {
 	w := fixture(t)
 	w.PanePending = true
 	var column int
-	for w.Definition.HeaderHit(false, column) != "help" {
+	for w.Definition.HeaderHit(false, column) != "main-menu" {
 		column++
 		if column == w.Width {
-			t.Fatal("Help button is missing")
+			t.Fatal("application menu button is missing")
 		}
 	}
 	hover := event.Pointer{Kind: event.Motion, X: column}
@@ -67,7 +68,7 @@ func TestHeaderHoverDoesNotActivateControls(t *testing.T) {
 		t.Fatal("hover should only change the button styling")
 	}
 	if !w.PanePending || w.Sidebar != "" {
-		t.Fatal("hover changed the pending pane shortcut or opened Help")
+		t.Fatal("hover changed the pending pane shortcut or opened a panel")
 	}
 	w.Handle(event.Blur{})
 	if w.Screen().Content != before {
@@ -89,8 +90,11 @@ func TestOutputHeadingHover(t *testing.T) {
 	for _, pane := range []climit.Rect{first, second} {
 		y := pane.Y + 1
 		row := strings.Split(climit.PlainText(before), "\n")[y]
-		heading := string([]rune(row)[pane.X : pane.X+pane.W])
-		for _, label := range []string{" ▾]", "[Options]", "<", ">", "+", "X"} {
+		heading := ansi.Cut(row, pane.X, pane.X+pane.W)
+		if !strings.Contains(heading, "[≡] [") {
+			t.Fatalf("options menu should precede the format selector in %q", heading)
+		}
+		for _, label := range []string{" ▾]", "[≡]", "<", ">", "+", "X"} {
 			start := strings.Index(heading, label)
 			if start < 0 {
 				t.Fatalf("missing %q in output heading %q", label, heading)
@@ -99,7 +103,8 @@ func TestOutputHeadingHover(t *testing.T) {
 			w.Handle(event.Pointer{Kind: event.Motion, X: x, Y: y})
 			after := w.Screen().Content
 			if after == before || climit.PlainText(after) != climit.PlainText(before) {
-				t.Fatalf("hovering %q should only change its styling", label)
+				t.Fatalf("hovering %q at %d,%d in %q should only change its styling (unchanged=%t)",
+					label, x, y, heading, after == before)
 			}
 			w.Handle(event.Pointer{Kind: event.Motion, X: x, Y: y + 1})
 			if w.Screen().Content != before {
@@ -320,9 +325,9 @@ func TestSuspendAndResume(t *testing.T) {
 func TestSuspendFromCommandPopup(t *testing.T) {
 	w := fixture(t)
 	input := w.Input.Value()
-	w.Handle(event.Key{Code: 's', Mod: event.ModCtrl})
+	w.ShowCLICommand()
 	if w.Modal == "" {
-		t.Fatal("Ctrl-S did not open command popup")
+		t.Fatal("command preview did not open")
 	}
 	complete := w.CopyText(climit.CopyCommand, w.Modal, func(string) error { return nil })()
 	cmd := w.Handle(event.Key{Code: 'z', Mod: event.ModCtrl})
@@ -356,16 +361,20 @@ func TestOptionsShortcutUsesFocusedPane(t *testing.T) {
 			t.Fatal("Ctrl-O did not close output options")
 		}
 	}
-	for _, kind := range []string{"input", "config"} {
-		w.SetFocus(climit.Focus{Kind: kind})
-		w.Handle(event.Key{Code: 'o', Mod: event.ModCtrl})
-		if w.Sidebar != "global" {
-			t.Fatalf("%s did not open global options", kind)
-		}
-		w.Handle(event.Key{Code: 'o', Mod: event.ModCtrl})
-		if w.Sidebar != "" {
-			t.Fatal("global options did not toggle closed")
-		}
+	w.SetFocus(climit.Focus{Kind: "input"})
+	w.Handle(event.Key{Code: 'o', Mod: event.ModCtrl})
+	if w.Sidebar != "" || !strings.Contains(climit.PlainText(w.Screen().Content), "Open file:") {
+		t.Fatal("Ctrl-O on Input did not open the file dialog")
+	}
+	w.Handle(event.Key{Code: event.KeyEscape})
+	w.SetFocus(climit.Focus{Kind: "main-menu"})
+	w.Handle(event.Key{Code: 'o', Mod: event.ModCtrl})
+	if w.Sidebar != "global" {
+		t.Fatal("Ctrl-O on the header did not open global options")
+	}
+	w.Handle(event.Key{Code: 'o', Mod: event.ModCtrl})
+	if w.Sidebar != "" {
+		t.Fatal("global options did not toggle closed")
 	}
 }
 
@@ -516,18 +525,25 @@ func TestControlVEditsFocusedPane(t *testing.T) {
 	for _, key := range []event.Key{{Code: 'v', Mod: event.ModCtrl}} {
 		w := fixture(t)
 		w.SetFocus(climit.Focus{Kind: "input"})
-		w.Input.SetValue("original\tinput\n")
+		w.Input.SetValue("first\noriginal\tinput\nlast\n")
+		w.Input.GotoTop()
+		w.Input.Handle(event.Key{Code: event.KeyDown})
+		w.Input.SetCursor(3)
 		cmd := w.Handle(key)
 		if cmd == nil || w.EditorPath == "" {
 			t.Fatal("input editor not launched")
 		}
-		if err := os.WriteFile(w.EditorPath, []byte("edited\tinput\n"), 0o600); err != nil {
+		edited := "first\nedited\tinput\nlast\n"
+		if err := os.WriteFile(w.EditorPath, []byte(edited), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		path := w.EditorPath
 		w.Handle(climit.EditorResult{})
-		if w.Input.Value() != "edited\tinput\n" {
+		if w.Input.Value() != edited {
 			t.Fatal("input not imported")
+		}
+		if w.Input.Line() != 1 || w.Input.Column() != 3 {
+			t.Fatalf("cursor after editing = %d:%d, want 1:3", w.Input.Line(), w.Input.Column())
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatal("temporary input retained")
@@ -589,7 +605,7 @@ func TestCopySettingsButtonAndModal(t *testing.T) {
 	w.Handle(event.Key{Code: event.KeyEnter})
 	view := climit.PlainText(w.Screen().Content)
 	if w.Transfer == nil || !strings.Contains(view, "Copy Settings for OUTPUT-1") ||
-		!strings.Contains(view, "[Share]") || !strings.Contains(view, "[<] [>] [X]") {
+		!strings.Contains(view, "[↑]") || !strings.Contains(view, "[<] [>] [X]") {
 		t.Fatal("Copy Settings did not overlay the workspace")
 	}
 	w.Handle(event.Key{Code: event.KeyEscape})
@@ -680,7 +696,7 @@ func TestWorkspaceCommandUsesLastActiveOutput(t *testing.T) {
 	w.SyncSession()
 	w.SetFocus(climit.Focus{Kind: "output", Slot: 4})
 	w.SetFocus(climit.Focus{Kind: "input"})
-	cmd := w.Handle(event.Key{Code: 's', Mod: event.ModCtrl})
+	cmd := w.ShowCLICommand()
 	if cmd == nil || !strings.Contains(w.Modal, " --plain") || !strings.HasPrefix(w.ModalTitle, "Run OUTPUT-5 as CLI.") {
 		t.Fatalf("wrong command: %s / %s", w.ModalTitle, w.Modal)
 	}
@@ -714,12 +730,15 @@ func TestWorkspaceCommandUsesLastActiveOutput(t *testing.T) {
 func TestMouseSupportToggle(t *testing.T) {
 	w := fixture(t)
 	w.Sidebar = "global"
-	w.GlobalRow = 1
-	w.SetFocus(climit.Focus{Kind: "side"})
-	rows := w.Bindings.SideRows()
-	if !strings.Contains(rows[2], "Mouse support") {
-		t.Fatal("mouse toggle must follow live run")
+	panel := w.GlobalPanel()
+	for index, field := range []string{"layout", "input-icons", "layover", "mouse", "live", "reset"} {
+		id := panel.FieldID(field, 0)
+		if id < 0 || panel.Position(id) != 2*index {
+			t.Fatalf("expected %s at global options row %d", field, 2*index)
+		}
 	}
+	w.GlobalRow = panel.FieldID("mouse", 0)
+	w.SetFocus(climit.Focus{Kind: "side"})
 	w.ActivateSide()
 	if w.Settings.Mouse || w.Screen().Mouse {
 		t.Fatal("mouse reporting not disabled")
@@ -747,6 +766,35 @@ func TestMouseSupportToggle(t *testing.T) {
 	old := strings.Replace(string(data), "mouse: false\n", "", 1)
 	if err = w.Bindings.LoadSession([]byte(old)); err != nil || !w.Settings.Mouse {
 		t.Fatal("older sessions should enable mouse")
+	}
+}
+
+func TestClosingHelpRestoresFocus(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		focus     climit.Focus
+		maximized bool
+		dismiss   event.Key
+	}{
+		{"input with Escape", climit.Focus{Kind: "input"}, false, event.Key{Code: event.KeyEscape}},
+		{"maximized input with Escape", climit.Focus{Kind: "input"}, true, event.Key{Code: event.KeyEscape}},
+		{"input with Ctrl-H", climit.Focus{Kind: "input"}, false, event.Key{Code: 'h', Mod: event.ModCtrl}},
+		{"second output with Escape", climit.Focus{Kind: "output", Slot: 1}, false, event.Key{Code: event.KeyEscape}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := fixture(t)
+			w.Settings.Count = 2
+			w.Maximized = tc.maximized
+			w.SetFocus(tc.focus)
+			w.Handle(event.Key{Code: 'h', Mod: event.ModCtrl})
+			if w.Sidebar != "help" || w.Focus.Kind != "side" {
+				t.Fatal("Ctrl-H did not open Help")
+			}
+			w.Handle(tc.dismiss)
+			if w.Sidebar != "" || w.Focus != tc.focus || w.Maximized != tc.maximized {
+				t.Fatalf("closing Help left sidebar %q, focus %+v, maximized %v", w.Sidebar, w.Focus, w.Maximized)
+			}
+		})
 	}
 }
 
@@ -835,13 +883,11 @@ func TestDropdownAnchors(t *testing.T) {
 	w.Width, w.Height = 180, 60
 	w.OpenSide("global")
 	w.Geometry(w.Bindings.SideRows)
-	for _, row := range []int{2} {
-		w.GlobalRow = row
-		w.ActivateSide()
-		r := w.Bindings.MenuView().Rect
-		if r.Y != w.SideRect.Y+3+row*2 {
-			t.Fatalf("global row %d: %+v", row, r)
-		}
+	panel := w.GlobalPanel()
+	w.GlobalRow = panel.FieldID("input-icons", 0)
+	w.ActivateSide()
+	if r, want := w.Bindings.MenuView().Rect, w.SideRect.Y+3+panel.Position(w.GlobalRow); r.Y != want {
+		t.Fatalf("input icons dropdown at row %d, want %d", r.Y, want)
 	}
 	w.Menu = ""
 	w.OpenSide("output")
@@ -859,7 +905,8 @@ func TestDropdownAnchors(t *testing.T) {
 	}
 	w.Menu = "format"
 	r := w.Bindings.MenuView().Rect
-	if r.Y != w.Panes[w.Active].Rect.Y+2 {
+	pane := w.Panes[w.Active].Rect
+	if r.X != pane.X+1+climit.DisplayWidth("OUTPUT-1 [≡] ") || r.Y != pane.Y+2 {
 		t.Fatal("format anchor", r)
 	}
 	w.Menu = "plugin"
@@ -882,7 +929,7 @@ func TestLayoverOptionsToggleAndPersistence(t *testing.T) {
 	if w.InputRect != input || w.SideRect.X == 0 {
 		t.Fatal("default overlay rearranged the workspace")
 	}
-	w.GlobalRow = 3
+	w.GlobalRow = w.GlobalPanel().FieldID("layover", 0)
 	w.ActivateSide()
 	if w.Settings.Layover || w.InputRect.X == 0 || w.SideRect.X != 0 {
 		t.Fatal("disabling layover did not restore side panes")

@@ -8,6 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -159,6 +162,10 @@ func RunProcess(process *exec.Cmd, done func(error) any) Command {
 func Quit() any    { return tea.Quit() }
 func Suspend() any { return tea.Suspend() }
 func EditFile(path string, done func(error) any) Command {
+	return editFileAtLine(path, 0, done)
+}
+
+func editFileAtLine(path string, line int, done func(error) any) Command {
 	editor := os.Getenv("VISUAL")
 	if editor == "" {
 		editor = os.Getenv("EDITOR")
@@ -166,5 +173,27 @@ func EditFile(path string, done func(error) any) Command {
 	if editor == "" {
 		editor = "vim"
 	}
-	return RunProcess(exec.Command("sh", "-c", editor+" \"$1\"", "editor", path), done)
+	return RunProcess(editorProcess(editor, path, line), done)
+}
+
+func editorProcess(editor, path string, line int) *exec.Cmd {
+	editor = strings.TrimSpace(editor)
+	if line > 0 && editor != "" {
+		end := strings.IndexAny(editor, " \t\r\n")
+		if quote := editor[0]; quote == '\'' || quote == '"' {
+			if i := strings.IndexByte(editor[1:], quote); i >= 0 {
+				end = i + 2
+			}
+		}
+		if end < 0 {
+			end = len(editor)
+		}
+		program := strings.Trim(editor[:end], "'\"")
+		switch filepath.Base(program) {
+		case "vi", "vim", "vim.basic", "vim.tiny", "gvim", "nvim":
+			script := editor[:end] + ` "$2"` + editor[end:] + ` "$1"`
+			return exec.Command("sh", "-c", script, "editor", path, "+"+strconv.Itoa(line))
+		}
+	}
+	return exec.Command("sh", "-c", editor+` "$1"`, "editor", path)
 }

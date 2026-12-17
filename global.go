@@ -12,7 +12,9 @@ import (
 
 func (w *Workspace) GlobalItems() []PanelItem {
 	var items []PanelItem
+	hasInputIcons := false
 	for _, item := range w.Definition.Panels["global"] {
+		hasInputIcons = hasInputIcons || item.Field == "input-icons"
 		if item.Field == "count" && w.PhoneOrientation() == "" {
 			continue
 		}
@@ -20,7 +22,10 @@ func (w *Workspace) GlobalItems() []PanelItem {
 			items = append(items, item)
 		}
 	}
-	return append(items, PanelItem{Field: "input-icons", Label: "Input icons", Gap: true})
+	if !hasInputIcons {
+		items = append(items, PanelItem{Field: "input-icons", Label: "Input icons", Gap: true})
+	}
+	return items
 }
 
 func (w *Workspace) GlobalPanel() Panel {
@@ -109,6 +114,23 @@ func (w *Workspace) ActivateGlobal(resume, reset func() Command) Command {
 
 func (w *Workspace) HelpRows() []string {
 	rows := strings.Split(w.Definition.Help, "\n")
+	legacyCommand := w.Definition.Shortcuts["command"] == "ctrl+s"
+	for i, row := range rows {
+		key, description, _ := strings.Cut(strings.TrimSpace(row), " ")
+		switch {
+		case legacyCommand && strings.EqualFold(key, "Ctrl-S"):
+			rows[i] = "  Ctrl-S - save the focused pane"
+		case strings.EqualFold(key, "Ctrl-H") && strings.HasSuffix(description, " help pane"):
+			rows[i] = "  Ctrl-H - help for shortcuts"
+		case strings.EqualFold(key, "Ctrl-L") && strings.HasSuffix(description, "press again before the notice fades to clear"):
+			rows[i] = strings.Replace(row, "press again before the notice fades to clear", "twice to clear", 1)
+		case strings.EqualFold(key, "Ctrl-O") && strings.HasSuffix(description, "option settings pane"):
+			rows[i] = "  Ctrl-O - open a file or edit options"
+		}
+	}
+	if legacyCommand {
+		rows = append(rows, "", "Choose Show CLI cmd from the application menu to copy the active output command.")
+	}
 	if w.PhoneOrientation() == "" {
 		rows = append(rows, "", "Output controls: < > move, + duplicate, X close.")
 	}

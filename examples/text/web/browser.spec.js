@@ -9,6 +9,10 @@ async function open(page) {
   await page.goto(tuiPath);
   await expect.poll(() => page.evaluate(() => window.textBrowser?.screen() || '')).toContain('OUTPUT-1');
 }
+async function chooseTask(page, name) {
+  await page.getByRole('button', {name: 'Application menu'}).click();
+  await page.getByRole('menuitem', {name, exact: true}).click();
+}
 async function editSession(page, source) {
   await action(page, 'settings');
   await expect(page.locator('#editor-dialog')).toBeVisible();
@@ -103,8 +107,25 @@ test('Vim save and discard commands and CLI command preview', async ({page}) => 
   await expect(page.locator('#editor-error')).toContainText('Unsaved changes');
   await page.keyboard.type(':q!'); await page.keyboard.press('Enter');
   await expect(page.locator('#editor-dialog')).not.toBeVisible();
-  await key(page, '\x13');
+  await page.getByRole('button', {name: 'Application menu'}).click();
+  await page.getByRole('menuitem', {name: 'Show CLI cmd'}).click();
   await expect.poll(() => screen(page)).toContain('text');
+});
+
+test('Vim opens and returns to the current input line', async ({page}) => {
+  await open(page);
+  await key(page, '\x1b[H\x1b[B\x16');
+  await expect(page.locator('#editor-dialog')).toBeVisible();
+  await page.locator('#editor-mode').selectOption('vim');
+  await page.keyboard.type('i');
+  await page.keyboard.insertText('edited: ');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type(':wq');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#editor-dialog')).not.toBeVisible();
+  await expect.poll(() => screen(page)).toContain('edited: And carried');
+  await key(page, '!');
+  await expect.poll(() => screen(page)).toContain('!edited: And carried');
 });
 
 test('six-pane focus and mouse buttons use the shared TUI', async ({page}) => {
@@ -124,14 +145,12 @@ test('six-pane focus and mouse buttons use the shared TUI', async ({page}) => {
   await key(page, '\x100\x16');
   await expect(page.locator('#apply')).toBeVisible();
   await page.locator('#cancel').click();
-  const target = await page.evaluate(() => {
-    const line = window.textBrowser.screen().split('\n')[0];
-    const rect = document.querySelector('.xterm-screen').getBoundingClientRect();
-    const measure = document.querySelector('.xterm-char-measure-element');
-    const cell = measure.getBoundingClientRect();
-    return {x: rect.left + (line.indexOf('[Help]') + 2) * cell.width / measure.textContent.length, y: rect.top + cell.height / 2};
-  });
-  await page.mouse.click(target.x, target.y);
+  await page.getByRole('button', {name: 'Application menu'}).click();
+  await expect(page.getByRole('menuitem').nth(0)).toHaveText('Share URL');
+  await expect(page.getByRole('menuitem').nth(3)).toHaveText('Shortcuts (Ctrl-H)');
+  await expect(page.getByRole('menuitem', {name: 'Browser view'})).toHaveCount(0);
+  await page.getByRole('menuitem', {name: 'Shortcuts'}).click();
+  await expect.poll(() => screen(page)).toContain('SHORTCUTS');
   await expect.poll(() => screen(page)).toContain('Shortcut keys:');
 });
 
@@ -139,7 +158,7 @@ test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
   await open(page);
   const terminalScreen = page.locator('.xterm-screen');
   const labels = terminalScreen.locator('.xterm-rows');
-  for (const name of ['[Help]', '[X]', '[Uppercase ▾]']) {
+  for (const name of ['[↑]', '[X]', '[Uppercase ▾]']) {
     const label = labels.getByText(name, {exact: true});
     await label.hover();
     await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
@@ -148,10 +167,18 @@ test('browser TUI shows hover feedback on clickable labels', async ({page}) => {
   const body = labels.getByText('THERE ONCE WAS A SNAIL WHO WROTE CODE', {exact: true});
   await body.hover();
   await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
-  await labels.getByText('[Help]', {exact: true}).hover();
+  await labels.getByText('[↑]', {exact: true}).hover();
   await expect(terminalScreen).toHaveCSS('cursor', 'pointer');
   await page.getByRole('navigation').getByRole('link', {name: 'CLImiT'}).hover();
   await expect(terminalScreen).not.toHaveCSS('cursor', 'pointer');
+});
+
+test('pane header borders align with their top corners', async ({page}) => {
+  await open(page);
+  const lines = (await screen(page)).split('\n');
+  const heading = lines.findIndex(line => line.includes('OUTPUT-1'));
+  const columns = (line, pattern) => Array.from(line.matchAll(pattern), match => match.index);
+  expect(columns(lines[heading], /│/g)).toEqual(columns(lines[heading - 1], /[╭╮]/g));
 });
 
 test('main TUI hover tips wait and appear in the top bar', async ({page}) => {
@@ -162,15 +189,14 @@ test('main TUI hover tips wait and appear in the top bar', async ({page}) => {
   await page.waitForTimeout(500);
   expect(await top()).not.toContain('Clear input');
   await expect.poll(top).toContain('Clear input');
-  await labels.getByText('[Options]', {exact: true}).first().hover();
+  const outputHeading = labels.locator(':scope > div').filter({hasText: '[Uppercase ▾]'});
+  await outputHeading.getByText('[≡]', {exact: true}).first().hover();
   await expect.poll(top).not.toContain('Clear input');
-  await expect.poll(top).toContain('Open workspace options');
-  await labels.getByText('[Options]', {exact: true}).nth(1).hover();
-  await expect.poll(top).toContain('Open options for this output pane');
+  await expect.poll(top).toContain('Open options for this output pane (Ctrl-O)');
   await labels.getByText('[Uppercase ▾]', {exact: true}).hover();
   await expect.poll(top).toContain('Select an output format');
-  await page.getByRole('button', {name: 'About text', exact: true}).hover();
-  await expect.poll(top).toContain('About this application');
+  await page.getByRole('button', {name: 'Application menu', exact: true}).hover();
+  await expect.poll(top).toContain('Task menu (Ctrl-Space)');
   await labels.getByText('[>]', {exact: true}).hover();
   await expect.poll(top).toContain('Redo. Hold to repeat (inactive)');
   await expect(page.locator('.xterm-screen')).not.toHaveCSS('cursor', 'pointer');
@@ -230,7 +256,8 @@ test('holding input history buttons repeats until release', async ({page}) => {
 test('input icon preference stays local and survives reload', async ({page}) => {
   await open(page);
   const labels = page.locator('.xterm-rows');
-  await labels.getByText('[Options]', {exact: true}).first().click();
+  await page.getByRole('button', {name: 'Application menu'}).click();
+  await page.getByRole('menuitem', {name: 'Options'}).click();
   await labels.getByText('[Input icons: Auto ▾]', {exact: true}).click();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
@@ -244,7 +271,7 @@ test('input icon preference stays local and survives reload', async ({page}) => 
   expect(await savedSession()).not.toContain('input-icons');
 
   await page.reload();
-  await expect.poll(() => screen(page)).toMatch(/INPUT +\[↶\] \[↷\] \[×\]/);
+  await expect.poll(() => screen(page)).toMatch(/INPUT +\[⟶\] \[↶\] \[↷\] \[×\]/);
 });
 
 test('portrait panes and full-screen options close button', async ({page}) => {
@@ -252,7 +279,7 @@ test('portrait panes and full-screen options close button', async ({page}) => {
   await open(page);
   await expect.poll(() => screen(page)).toContain('INPUT');
   await expect.poll(() => screen(page)).not.toContain('OUTPUT-2');
-  await page.getByRole('button', {name: 'Option settings', exact: true}).click();
+  await chooseTask(page, 'Options');
   await expect.poll(() => screen(page)).toMatch(/OPTIONS(?: OUTPUT-\d)? +\[Close\]/);
   await expect.poll(() => screen(page)).not.toContain('OUTPUT-1');
   await page.locator('.xterm-rows').getByText('[Close]', {exact: true}).click();
@@ -274,7 +301,7 @@ test('portrait panes and full-screen options close button', async ({page}) => {
   await expect.poll(() => screen(page)).not.toContain('[OUTPUT-1');
   await page.setViewportSize({width: 844, height: 390});
   await expect.poll(async () => (await screen(page)).split('\n').some(line => line.includes('INPUT') && line.includes('[OUTPUT-2'))).toBe(true);
-  await page.getByRole('button', {name: 'Option settings', exact: true}).click();
+  await chooseTask(page, 'Options');
   await expect.poll(() => screen(page)).toMatch(/OPTIONS(?: OUTPUT-\d)? +\[Close\]/);
   await expect.poll(() => screen(page)).not.toContain('[OUTPUT-2');
   await key(page, '\x1b');
@@ -299,17 +326,19 @@ test('the CLImiT toolbar link opens the homepage in a new tab', async ({page}) =
   await popup.close();
 });
 
-test('the title opens About and the project link opens in a new tab', async ({page}) => {
+test('the application menu opens About and the project link opens in a new tab', async ({page}) => {
   await page.context().route('https://github.com/**', route => route.fulfill({body: '<title>Repository</title>', contentType: 'text/html'}));
   await open(page);
-  const trigger = page.getByRole('button', {name: 'About text'});
+  const trigger = page.getByRole('button', {name: 'Application menu'});
   await trigger.click();
-  const dialog = page.getByRole('dialog', {name: "About 'text':"});
+  await page.getByRole('menuitem', {name: 'About'}).click();
+  const dialog = page.getByRole('dialog', {name: 'About', exact: true});
   await expect(dialog).toContainText('Edit text and compare transformations side by side.');
-  await expect(dialog.getByRole('link', {name: 'Visit climit.cc'}))
+  await expect(dialog.getByRole('link', {name: 'https://climit.cc/', exact: true}))
     .toHaveAttribute('href', 'https://climit.cc/');
-  const link = dialog.getByRole('link', {name: 'Project repository'});
   const destination = 'https://github.com/climit-cc/climit';
+  const link = dialog.getByRole('link', {name: destination, exact: true});
+  await expect(dialog.getByRole('link')).toHaveCount(2);
   await expect(link).toHaveAttribute('href', destination);
   const opened = page.waitForEvent('popup');
   await link.click();
@@ -335,7 +364,7 @@ test('mobile viewport keeps toolbar and terminal header visible', async ({browse
     await page.evaluate(() => window.scrollTo(0, 100));
     await expect.poll(() => page.locator('header').evaluate(el => el.getBoundingClientRect().top >= window.visualViewport.offsetTop)).toBe(true);
     await expect(page.getByRole('button', {name: 'Help', exact: true})).toBeInViewport();
-    await expect(page.getByRole('button', {name: 'About text'})).toBeInViewport();
+    await expect(page.getByRole('button', {name: 'Application menu'})).toBeInViewport();
     await expect(page.getByRole('navigation').getByRole('link', {name: 'CLImiT'})).toBeInViewport();
     await page.setViewportSize({width: 390, height: 420});
     await page.locator('.xterm-helper-textarea').evaluate(el => {
@@ -359,11 +388,12 @@ test('clipboard and layout notices fade beside Share', async ({page}) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await open(page);
   await action(page, 'copy');
-  await expect.poll(() => screen(page)).toContain('[Share]  Copied');
-  await action(page, 'share');
-  await expect.poll(() => screen(page)).toContain('[Share]  Share URL copied');
+  await expect.poll(() => screen(page)).toContain('[↑]  Copied');
+  await page.getByRole('button', {name: 'Application menu'}).click();
+  await page.getByRole('menuitem', {name: 'Share URL'}).click();
+  await expect.poll(() => screen(page)).toContain('[↑]  Share URL copied');
   await page.getByRole('button', {name: 'Next layout', exact: true}).click();
-  const notice = /\[Share\]  (Columns|Stacked|Rows|Grid)/;
+  const notice = /\[↑\]  (Columns|Stacked|Rows|Grid)/;
   await expect.poll(() => screen(page)).toMatch(notice);
   await expect.poll(() => screen(page)).not.toMatch(notice);
 });
@@ -400,7 +430,7 @@ test('vertical touch swipes scroll the starting output pane', async ({page}) => 
 test('desktop options overlay dismisses on outside click', async ({page}) => {
   await open(page);
   const before = await screen(page);
-  await page.getByRole('button', {name: 'Option settings', exact: true}).click();
+  await chooseTask(page, 'Options');
   await expect.poll(() => screen(page)).toContain('[Close]');
   const box = await page.locator('.xterm-screen').boundingBox();
   await page.mouse.click(box.x + 2, box.y + 60);
@@ -428,7 +458,8 @@ test('phone navigation keeps terminal keyboard disabled', async ({browser}) => {
     await expect(textarea).toHaveJSProperty('readOnly', false);
     await page.keyboard.insertText('phone-input');
     await expect.poll(() => screen(page)).toContain('phone-input');
-    await page.getByRole('button', {name: 'Option settings', exact: true}).tap();
+    await page.getByRole('button', {name: 'Application menu'}).tap();
+    await page.getByRole('menuitem', {name: 'Options', exact: true}).tap();
     await expect.poll(() => screen(page)).toContain('[Close]');
     await expect(textarea).toHaveJSProperty('readOnly', true);
     await key(page, '\x1b');
@@ -443,17 +474,16 @@ test('phone maximize expands and restores the focused pane', async ({page}) => {
   for (const size of [{width: 390, height: 844}, {width: 844, height: 390}]) {
     await page.setViewportSize(size);
     await key(page, '\x10' + '0');
-    const maximize = page.getByRole('button', {name: 'Maximize pane', exact: true});
-    await maximize.click();
+    await key(page, '\x18');
     await expect.poll(() => screen(page)).toContain('INPUT');
     await expect.poll(() => screen(page)).not.toContain('[OUTPUT-1');
-    await maximize.click();
+    await key(page, '\x18');
     await expect.poll(() => screen(page)).toContain('[OUTPUT-1');
     await key(page, '\x10' + '1');
-    await maximize.click();
+    await key(page, '\x18');
     await expect.poll(() => screen(page)).toContain('[OUTPUT-1');
     await expect.poll(() => screen(page)).not.toContain('INPUT');
-    await maximize.click();
+    await key(page, '\x18');
     await expect.poll(() => screen(page)).toContain('INPUT');
   }
 });
@@ -465,7 +495,7 @@ test('command preview closes by tapping Close', async ({page}) => {
     await open(page);
     await key(page, '\x0c');
     await action(page, 'paste', 'a: b');
-    await page.getByRole('button', {name: 'Show CLI command', exact: true}).click();
+    await chooseTask(page, 'Show CLI cmd');
     await expect.poll(() => screen(page)).toContain('[Close]');
     expect(await screen(page)).not.toContain('Press any key');
     // xterm paints DOM spans asynchronously. Use its cell grid for the
@@ -485,7 +515,7 @@ test('command preview closes by tapping Close', async ({page}) => {
 
     await expect.poll(() => screen(page)).not.toContain('[Close]');
     await expect.poll(() => screen(page)).toContain('INPUT');
-    await page.getByRole('button', {name: 'Show CLI command', exact: true}).click();
+    await chooseTask(page, 'Show CLI cmd');
     await expect.poll(() => screen(page)).toContain('[Close]');
     const bounds = await page.locator('.xterm-screen').boundingBox();
     await page.mouse.click(bounds.x + 1, bounds.y + 1);
@@ -518,13 +548,13 @@ test('Copy Settings imports and downloads both sections on a phone', async ({bro
   const openTransfer = async () => {
     await tap('[Copy Settings]');
     await expect.poll(() => screen(page)).toContain('Copy Settings for OUTPUT-1');
-    expect(await screen(page)).toContain('[Share]');
-    await expect(page.locator('#repository-link')).toBeHidden();
+    expect(await screen(page)).toContain('[↑]');
+    await expect(page.locator('#menu-trigger')).toBeHidden();
     await expect(page.locator('.xterm-helper-textarea')).toHaveJSProperty('readOnly', true);
   };
   try {
     await open(page);
-    await tap('[Options]', '[OUTPUT-1');
+    await tap('[≡]', '[OUTPUT-1');
     await key(page, '\x1b[A\x1b[A');
     await openTransfer();
     await tap('[Copy]', '[Copy]', 'Copy to:');
@@ -549,7 +579,7 @@ test('Copy Settings imports and downloads both sections on a phone', async ({bro
     await tap('[ ] OUTPUT-2', '[ ] OUTPUT-2', 'Copy to:');
     await tap('[ ] Options', '[ ] Options', 'Copy to:');
     await tap('[Copy]', '[Copy]', 'Copy to:');
-    await expect.poll(() => screen(page)).toContain('[Share]  Copied');
+    await expect.poll(() => screen(page)).toContain('[↑]  Copied');
     await expect.poll(() => page.evaluate(key => localStorage.getItem(key), sessionKey))
       .toMatch(/\n  2:\n(?:    [^\n]*\n)*    prefix: six\n/);
     await openTransfer();
@@ -567,4 +597,76 @@ test('Copy Settings imports and downloads both sections on a phone', async ({bro
   } finally {
     await context.close();
   }
+});
+
+test('file menu imports and downloads when native pickers are unavailable', async ({page}) => {
+  await page.addInitScript(() => {
+    window.showOpenFilePicker = undefined;
+    window.showSaveFilePicker = undefined;
+  });
+  await open(page);
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+Space');
+  const openItem = page.getByRole('menuitem', {name: 'Open (Ctrl-O)', exact: true});
+  await expect(openItem).toBeVisible();
+  await expect(page.getByRole('menuitem', {name: 'Download (Ctrl-S)'})).toBeVisible();
+  await openItem.hover();
+  const top = async () => (await screen(page)).split('\n')[0];
+  await expect.poll(top).toContain('Open (Ctrl-O)');
+  expect(await top()).not.toContain('(inactive)');
+  await expect(page.getByRole('menuitem', {name: 'Save', exact: true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await key(page, '\x100');
+  await page.locator('.xterm-helper-textarea').focus();
+  const chosen = page.waitForEvent('filechooser');
+  await page.keyboard.press('Control+o');
+  const chooser = await chosen;
+  await chooser.setFiles({name: 'local.txt', mimeType: 'text/plain', buffer: Buffer.from('file sample\n')});
+  await expect.poll(() => screen(page)).toContain('FILE SAMPLE');
+  await page.locator('.xterm-rows').getByText('FILE SAMPLE', {exact: true}).click();
+  const downloaded = page.waitForEvent('download');
+  await page.keyboard.press('Control+s');
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe('output-1.txt');
+  const {readFile} = await import('node:fs/promises');
+  expect(await readFile(await file.path(), 'utf8')).toContain('FILE SAMPLE');
+  await page.getByRole('button', {name: 'Application menu'}).click();
+  await page.getByRole('menuitem', {name: 'Show CLI cmd'}).click();
+  await expect.poll(() => screen(page)).toMatch(/\.\/text .*local\.txt/);
+});
+
+test('native file menu saves input and exports an output separately', async ({page}) => {
+  await page.addInitScript(() => {
+    window.fileWrites = {};
+    window.FileSystemFileHandle = class {
+      constructor(name) { this.name = name; }
+      getFile() { return new File(['original input\n'], this.name); }
+      requestPermission() { return Promise.resolve('granted'); }
+      createWritable() {
+        return {
+          write: text => { window.fileWrites[this.name] = text; },
+          close: () => {},
+        };
+      }
+    };
+    window.showOpenFilePicker = async () => [new FileSystemFileHandle('opened.txt')];
+    window.showSaveFilePicker = async () => new FileSystemFileHandle('export.txt');
+  });
+  await open(page);
+  const trigger = page.getByRole('button', {name: 'Application menu'});
+  await trigger.click();
+  await expect(page.getByRole('menuitem', {name: 'Save', exact: true})).toBeDisabled();
+  await page.getByRole('menuitem', {name: 'Open (Ctrl-O)', exact: true}).click();
+  await expect.poll(() => screen(page)).toContain('ORIGINAL INPUT');
+  await trigger.click();
+  await expect(page.getByRole('menuitem', {name: 'Save (Ctrl-S)', exact: true})).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => page.evaluate(() => window.fileWrites['opened.txt'])).toBe('original input\n');
+  await page.locator('.xterm-rows').getByText('ORIGINAL INPUT', {exact: true}).click();
+  await trigger.click();
+  await expect(page.getByRole('menuitem', {name: 'Save to (Ctrl-S)', exact: true})).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => page.evaluate(() => window.fileWrites['export.txt'])).toContain('ORIGINAL INPUT');
 });

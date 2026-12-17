@@ -138,22 +138,53 @@ func TestSessionBytesAndLegacyFields(t *testing.T) {
 	}
 }
 
+func TestSessionPersistsOpenFilters(t *testing.T) {
+	w := fixture(t)
+	for _, value := range []string{".yaml .json", ""} {
+		w.Settings.OpenFilters = &value
+		if err := w.SaveSession(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(w.SessionPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Settings.OpenFilters = nil
+		if err := w.Bindings.LoadSession(data); err != nil {
+			t.Fatal(err)
+		}
+		if filters := w.Settings.OpenFilters; filters == nil || *filters != value {
+			t.Fatalf("session lost filter selection %q: %s", value, data)
+		}
+	}
+	w.Settings.OpenFilters = nil
+	data, err := w.Bindings.EncodeSession()
+	if err != nil || strings.Contains(string(data), "open-filters:") {
+		t.Fatalf("default filters should come from the definition: %s, %v", data, err)
+	}
+}
+
 func TestSharePasteAndInvalidLinks(t *testing.T) {
 	w := fixture(t)
 	w.ShareBaseURL = "https://example.org/text/"
-	w.Input.SetValue("hello\n世界\n")
+	input := "hello\n" + strings.Repeat("世界\n", 100)
+	w.Input.SetValue(input)
 	link, err := w.SessionURL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.Input.SetValue("replacement")
-	ok, _ := w.ImportShare(link)
-	if !ok || w.Notice.Text != "Imported" || w.Input.Value() != "hello\n世界\n" {
+	w.SetFocus(tui.Focus{Kind: "input"})
+	w.Handle(event.Paste{Content: link})
+	if w.Notice.Text != "Share URL imported" || w.Input.Value() != input {
 		t.Fatal("failed to restore share", w.Status)
+	}
+	if offset, _ := w.Input.ScrollPosition(); offset != 0 || w.Input.Line() != 0 || w.Input.Column() != 0 {
+		t.Fatal("pasting a share did not move the cursor and viewport to the start of the imported input")
 	}
 	for _, payload := range []string{"v2.unknown", "v1.bad!", "v1." + strings.Repeat("A", 2<<20)} {
 		ok, _ := w.ImportShare(w.ShareBaseURL + "#session=" + payload)
-		if !ok || w.Input.Value() != "hello\n世界\n" {
+		if !ok || w.Input.Value() != input {
 			t.Fatal("invalid link changed input")
 		}
 	}

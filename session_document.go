@@ -43,6 +43,13 @@ func (d Definition) EncodeSession(s WorkspaceSettings, text, version string, out
 	if s.Split != 0 {
 		fmt.Fprintf(&out, "split: %g\n", s.Split)
 	}
+	if s.OpenFilters != nil {
+		encoded, err := dump(*s.OpenFilters)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&out, "open-filters: %s\n", strings.TrimSuffix(string(encoded), "\n"))
+	}
 	input := scalar(text)
 	// A keep-chomped literal may already end with the required blank line.
 	if !strings.HasSuffix(input, "\n\n") {

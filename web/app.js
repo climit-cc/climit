@@ -21,30 +21,26 @@ const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.open($('terminal'));
 const terminalScreen = $('terminal').querySelector('.xterm-screen');
-const aboutTrigger = $('about-trigger');
-aboutTrigger.setAttribute('aria-label', 'About ' + __APP_NAME__);
-let aboutTriggerEnabled = true;
+const menuTrigger = $('menu-trigger');
+const mainMenu = $('main-menu');
+let menuColumn = 0, menuVisible = false, inputDirty = false, inputPaneFocused = true, menuItems = [];
 function positionTitleControl() {
   const rect = terminalScreen.getBoundingClientRect();
   document.documentElement.style.setProperty('--terminal-input-top', `${rect.top}px`);
   document.documentElement.style.setProperty('--terminal-input-left', `${rect.left}px`);
-  const buffer = terminal.buffer.active;
-  const row = buffer.getLine(buffer.viewportY);
-  const heading = row?.translateToString(true);
-  aboutTrigger.hidden = !aboutTriggerEnabled ||
-    !(heading === __APP_NAME__ || heading?.startsWith(__APP_NAME__ + '  '));
-  if (aboutTrigger.hidden) return;
-  let col = 0, name = '';
-  while (col < terminal.cols && name.length < __APP_NAME__.length) {
-    const cell = row.getCell(col);
-    name += cell.getChars() || ' ';
-    col += cell.getWidth() || 1;
-  }
-  Object.assign(aboutTrigger.style, {
-    left: `${rect.left}px`, top: `${rect.top}px`,
-    width: `${col * rect.width / terminal.cols}px`, height: `${rect.height / terminal.rows}px`,
+  const cellWidth = rect.width / terminal.cols;
+  const cellHeight = rect.height / terminal.rows;
+  const menuCells = 3; // [≡]
+  menuTrigger.hidden = !menuVisible || menuColumn + menuCells > terminal.cols;
+  Object.assign(menuTrigger.style, {
+    left: `${rect.left + menuColumn * cellWidth}px`, top: `${rect.top}px`,
+    width: `${menuCells * cellWidth}px`, height: `${cellHeight}px`,
   });
+  const popupWidth = mainMenu.offsetWidth;
+  mainMenu.style.left = `${Math.max(0, Math.min(rect.left + menuColumn * cellWidth, window.innerWidth - popupWidth))}px`;
+  mainMenu.style.top = `${rect.top + cellHeight}px`;
 }
+
 terminal.onRender(positionTitleControl);
 
 let running = false;
@@ -52,15 +48,200 @@ let volatileSession;
 const sessionKey = `${__APP_NAME__}:${new URL('.', location.href).pathname}:session`;
 const status = text => {$('status').textContent = text;};
 const action = (name, text = '') => {if (running) window[__APP_BRIDGE__ + "Action"](name, text);};
-aboutTrigger.onclick = () => action('about');
+
+let openedHandle, pendingWrite, writingText = false;
+const canWriteOpened = () => typeof window.showOpenFilePicker === 'function' &&
+  typeof window.FileSystemFileHandle?.prototype.createWritable === 'function';
+const canChooseDestination = () => typeof window.showSaveFilePicker === 'function' &&
+  typeof window.FileSystemFileHandle?.prototype.createWritable === 'function';
+const fileError = error => {if (error.name !== 'AbortError') action('text-error', String(error));};
+function closeTextMenu(restore = true) {
+  mainMenu.hidden = true;
+  menuTrigger.setAttribute('aria-expanded', 'false');
+  action('task-menu-hover');
+  if (restore) refocus();
+}
+async function applyOpened(file, handle) {
+  const text = await file.text();
+  openedHandle = handle;
+  action('text-opened', JSON.stringify({name: file.name, text}));
+}
+const textInput = $('text-file-input');
+textInput.onchange = async () => {
+  const file = textInput.files[0];
+  if (!file) return;
+  try {await applyOpened(file);} catch (error) {fileError(error);}
+  refocus();
+};
+async function openTextFile() {
+  try {
+    if (canWriteOpened()) {
+      const [handle] = await window.showOpenFilePicker();
+      await applyOpened(await handle.getFile(), handle);
+    } else {
+      textInput.value = '';
+      textInput.click();
+    }
+  } catch (error) {fileError(error);}
+}
+async function writeText(kind, name, text) {
+  const destination = pendingWrite;
+  pendingWrite = undefined;
+  writingText = true;
+  try {
+    if (destination) {
+      const handle = await destination;
+      const writer = await handle.createWritable();
+      try {
+        await writer.write(text);
+        await writer.close();
+      } catch (error) {
+        try {await writer.abort();} catch {}
+        throw error;
+      }
+    } else if (kind === 'Save to') {
+      download(name, text, 'text/plain;charset=utf-8');
+    } else {
+      return false;
+    }
+    return true;
+  } catch (error) {
+    if (error.name === 'AbortError') return false;
+    throw error;
+  } finally {
+    writingText = false;
+    refocus();
+  }
+}
+function startTextWrite(save) {
+  if (pendingWrite || writingText) return;
+  if (save) {
+    const handle = openedHandle;
+    pendingWrite = (async () => {
+      if (await handle.requestPermission({mode: 'readwrite'}) !== 'granted') {
+        throw new Error('Permission to save the opened file was denied.');
+      }
+      return handle;
+    })();
+  } else if (canChooseDestination()) {
+    pendingWrite = (async () => window.showSaveFilePicker())();
+  }
+  pendingWrite?.catch(() => {});
+  action(save ? 'text-save' : 'text-export');
+}
+function saveFocusedText() {
+  if (menuVisible && mainMenu.hidden) startTextWrite(inputPaneFocused && !!openedHandle);
+}
+function openFocusedText() {
+  if (!menuVisible || pendingWrite || writingText) return;
+  if (inputDirty) openTextMenu('Open');
+  else void openTextFile();
+}
+function openTextMenu(focusLabel) {
+  if (menuTrigger.hidden || pendingWrite || writingText) return;
+  const saveShortcut = inputPaneFocused && openedHandle ? 'Save' : 'Save to';
+  let focusItem;
+  mainMenu.replaceChildren();
+  for (const {label, shortcut} of menuItems) {
+    if (label === 'Save' && !canWriteOpened()) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('role', 'menuitem');
+    const name = label === 'Save to' && !canChooseDestination() ? 'Download' : label;
+    const key = label === saveShortcut ? 'Ctrl-S' : shortcut;
+    button.textContent = key ? `${name} (${key})` : name;
+    button.disabled = label === 'Save' && !openedHandle;
+    if (!button.disabled && label === focusLabel) focusItem = button;
+    button.onpointerenter = event => {
+      if (event.pointerType === 'mouse') {
+        action('task-menu-hover', button.textContent + (button.disabled ? ' (inactive)' : ''));
+      }
+    };
+    button.onpointerleave = () => action('task-menu-hover');
+    let confirmedOpen = false;
+    button.onclick = () => {
+      if (label === 'Open' && inputDirty && !confirmedOpen) {
+        confirmedOpen = true;
+        button.textContent = 'Open and discard edits';
+        return;
+      }
+      closeTextMenu();
+      switch (label) {
+        case 'Share URL': action('share'); break;
+        case 'About': action('about'); break;
+        case 'Options': action('options'); break;
+        case 'Shortcuts': action('shortcuts'); break;
+        case 'Open': void openTextFile(); break;
+        case 'Save': startTextWrite(true); break;
+        case 'Save to': startTextWrite(false); break;
+        case 'Show CLI cmd': action('command'); break;
+      }
+    };
+    mainMenu.append(button);
+  }
+  mainMenu.hidden = false;
+  menuTrigger.setAttribute('aria-expanded', 'true');
+  positionTitleControl();
+  (focusItem || mainMenu.querySelector('button:enabled'))?.focus();
+}
+function updateTextMenu(column, visible, dirty, focused, items) {
+  menuColumn = column; menuVisible = visible; inputDirty = dirty; inputPaneFocused = focused;
+  menuItems = items;
+  if (!visible && !mainMenu.hidden) closeTextMenu(false);
+  positionTitleControl();
+}
+menuTrigger.onclick = () => mainMenu.hidden ? openTextMenu() : closeTextMenu();
+mainMenu.onkeydown = event => {
+  const items = [...mainMenu.querySelectorAll('button:enabled')];
+  const i = items.indexOf(document.activeElement);
+  switch (event.key) {
+    case 'Escape': closeTextMenu(); break;
+    case 'ArrowDown': items[(i + 1) % items.length]?.focus(); break;
+    case 'ArrowUp': items[(i + items.length - 1) % items.length]?.focus(); break;
+    case 'Tab': closeTextMenu(); break;
+    default: return;
+  }
+  event.preventDefault();
+};
+document.addEventListener('pointerdown', event => {
+  if (!mainMenu.hidden && !mainMenu.contains(event.target) && event.target !== menuTrigger) {
+    closeTextMenu(false);
+  }
+});
+
 function showAbout(title, description, repository) {
-  $('about-title').textContent = title;
-  $('about-description').textContent = description;
+  const dialog = $('about-dialog');
+  const heading = $('about-title');
+  const body = $('about-description');
+  heading.textContent = title;
+  heading.hidden = !title;
+  if (title) dialog.setAttribute('aria-labelledby', 'about-title');
+  else dialog.removeAttribute('aria-labelledby');
+  body.replaceChildren();
+  if (title) {
+    body.textContent = description;
+  } else {
+    for (const [index, line] of description.split('\n').entries()) {
+      if (index) body.append('\n');
+      const match = line.match(/^(\s*(?:\* )?)(https?:\/\/\S+)\s*$/u);
+      if (match && URL.canParse(match[2]) && new URL(match[2]).hostname) {
+        const a = document.createElement('a');
+        a.href = match[2];
+        a.textContent = match[2];
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        body.append(match[1], a);
+      } else {
+        body.append(line);
+      }
+    }
+  }
   const link = $('about-repository');
   link.hidden = !repository;
   if (repository) link.href = repository;
   else link.removeAttribute('href');
-  $('about-dialog').showModal();
+  $('about-default-links').hidden = !title;
+  dialog.showModal();
 }
 const input = text => {if (running) window[__APP_BRIDGE__ + "Input"](text);};
 const control = letter => input(String.fromCharCode(letter.charCodeAt(0) - 96));
@@ -85,7 +266,7 @@ function reportHover(event) {
   hoverRow = row;
   input(`\x1b[<35;${col + 1};${row + 1}M`);
 }
-for (const element of [terminalScreen, aboutTrigger]) {
+for (const element of [terminalScreen, menuTrigger]) {
   element.addEventListener('pointermove', reportHover);
   element.addEventListener('pointerleave', event => clearHover(event.buttons !== 0));
   element.addEventListener('pointercancel', () => clearHover(true));
@@ -179,6 +360,21 @@ terminal.attachCustomKeyEventHandler(event => {
     if (!event.shiftKey && __IGNORED_KEYS__.includes(`ctrl+${key}`)) {
       event.preventDefault(); event.stopPropagation(); return false;
     }
+    if (key === ' ' && !event.shiftKey) {
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat && menuVisible) openTextMenu();
+      return false;
+    }
+    if (key === 's' && !event.shiftKey && menuVisible) {
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat) saveFocusedText();
+      return false;
+    }
+    if (key === 'o' && !event.shiftKey && menuVisible && inputArea.focused) {
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat) openFocusedText();
+      return false;
+    }
     if (__RESERVED_KEYS__.includes(key)) return false;
     if (__CONTROL_KEYS__.includes(key)) {
       event.preventDefault(); event.stopPropagation(); control(key); return false;
@@ -239,12 +435,16 @@ $('help-dialog').addEventListener('close', () => {
 function installToolbar(actions) {
   for (const {label, key, icon, inputOnly} of actions) {
     const button = document.createElement('button');
-    iconButton(button, icon, label, __RESERVED_KEYS__.includes(key) ? '' : `Ctrl-${key.toUpperCase()}`);
+    iconButton(button, icon, label, icon === 'command' || __RESERVED_KEYS__.includes(key) ? '' : `Ctrl-${key.toUpperCase()}`);
     if (inputOnly) {
       button.id = 'insert-tab';
       button.hidden = true;
     }
-    button.onclick = () => {control(key); refocus();};
+    button.onclick = () => {
+      if (icon === 'command') action('command');
+      else control(key);
+      refocus();
+    };
     $('actions').append(button);
   }
 }
@@ -273,7 +473,7 @@ $('editor-mode').onchange = () => {
     editor.focus();
   }
 };
-function edit(kind, text, readonly, validate) {
+function edit(kind, text, readonly, validate, line = 0) {
   return new Promise(resolve => {
     $('editor-title').textContent = kind === 'preview' ? 'Pane preview' : kind === 'settings' ? 'Session settings' : kind === 'input' ? 'Input' : kind;
     $('editor-error').textContent = '';
@@ -311,7 +511,15 @@ function edit(kind, text, readonly, validate) {
     $('apply').onclick = () => finish(true);
     $('cancel').onclick = () => finish(false);
     $('editor-dialog').oncancel = event => {event.preventDefault();};
-    $('editor-dialog').showModal(); editor.focus();
+    $('editor-dialog').showModal();
+    if (line > 0) {
+      const {from} = editor.state.doc.line(Math.min(line, editor.state.doc.lines));
+      editor.dispatch({
+        selection: {anchor: from},
+        effects: EditorView.scrollIntoView(from, {y: 'center'}),
+      });
+    }
+    editor.focus();
   });
 }
 Vim.defineEx('write', 'w', () => finishEdit?.(true));
@@ -336,8 +544,8 @@ function file(section, writing) {
     $('file-dialog').showModal();
   });
 }
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], {type: 'application/yaml'}));
+function download(name, text, type = 'application/yaml') {
+  const url = URL.createObjectURL(new Blob([text], {type}));
   const a = document.createElement('a'); a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -375,7 +583,7 @@ window[__APP_BRIDGE__ + "Browser"] = {
   inputArea: (x, y, width, height, focused) => {
     const insertTab = $('insert-tab');
     if (insertTab) insertTab.hidden = !focused;
-    inputArea = {x, y, width, height};
+    inputArea = {x, y, width, height, focused};
     if (touchDevice() && !width) {
       terminalInput.readOnly = true;
       terminal.blur();
@@ -400,11 +608,13 @@ window[__APP_BRIDGE__ + "Browser"] = {
   write: text => terminal.write(text), run, cancelRun, edit, file, download, copy, status,
   hover: clickable => terminalScreen.classList.toggle('clickable', clickable),
   about: showAbout,
-  repositoryLinkEnabled: enabled => {
-    if (aboutTriggerEnabled === enabled) return;
-    aboutTriggerEnabled = enabled;
-    positionTitleControl();
+  textMenu: (column, visible, dirty, focused, items) => {
+    updateTextMenu(column, visible, dirty, focused, JSON.parse(items).map(label => ({label})));
   },
+  taskMenu: (column, visible, dirty, focused, items) => {
+    updateTextMenu(column, visible, dirty, focused, JSON.parse(items));
+  },
+  openTextMenu, openFocusedText, saveFocusedText, writeText,
   loadInputIcons: () => {
     try {return localStorage.getItem('climit:input-icons') ?? '';} catch {return '';}
   },

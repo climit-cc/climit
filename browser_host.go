@@ -22,6 +22,12 @@ type BrowserHost struct {
 	Size             func() (int, int)
 	InputArea        func(x, y, width, height int, focused bool)
 	RepositoryLink   func(enabled bool)
+	TextMenu         func(column int, visible, dirty, inputFocused bool, items []string)
+	TaskMenu         func(column int, visible, dirty, inputFocused bool, items []TaskMenuItem)
+	OpenTextMenu     func()
+	OpenFocusedText  func()
+	SaveFocusedText  func()
+	WriteText        func(action, name, text string) (bool, error)
 	Hover            func(clickable bool)
 	About            func(title, description, repository string)
 	ShareLoaded      func(string)
@@ -33,6 +39,7 @@ type BrowserHost struct {
 	Save             func([]byte) error
 	Run              func(context.Context, int, string, []string) (string, error)
 	Edit             func(kind, text string, readonly bool, validate func(string) error) (string, bool, error)
+	EditAt           func(kind, text string, readonly bool, line int, validate func(string) error) (string, bool, error)
 	File             func(section string, writing bool) ([]byte, bool, error)
 	Download         func(name, text string) error
 	Copy             func(string) error
@@ -49,8 +56,24 @@ type browserEditResult struct {
 
 func (w *Workspace) browserAction(a BrowserAction) Command {
 	switch a.Name {
+	case "task-menu-hover":
+		return w.setHover(Focus{}, true, a.Text)
 	case "about":
-		return w.action("title")
+		return w.action("about")
+	case "command":
+		return w.action("command")
+	case "shortcuts":
+		return w.action("help")
+	case "options":
+		return w.action("config")
+	case "text-opened":
+		return w.browserTextOpened(a.Text)
+	case "text-save":
+		return w.browserTextWrite("Save")
+	case "text-export":
+		return w.browserTextWrite("Save to")
+	case "text-error":
+		return w.Notice.Show(a.Text)
 	case "copy":
 		return w.CopyText(CopyPane, w.focusedPaneText(), w.Host.Copy)
 	case "share":
@@ -72,6 +95,16 @@ func (w *Workspace) browserAction(a BrowserAction) Command {
 
 func (w *Workspace) BrowserEdit(kind, text string, readonly bool) Command {
 	w.Editing = true
+	edit := w.Host.Edit
+	if kind == "input" {
+		w.inputEditorPosition = w.Input.CursorPosition()
+		if editAt := w.Host.EditAt; editAt != nil {
+			line := w.inputEditorPosition.Row + 1
+			edit = func(kind, text string, readonly bool, validate func(string) error) (string, bool, error) {
+				return editAt(kind, text, readonly, line, validate)
+			}
+		}
+	}
 	validate := func(text string) error {
 		if kind == "settings" && w.Bindings.ValidateSession != nil {
 			return w.Bindings.ValidateSession([]byte(text))
@@ -79,7 +112,7 @@ func (w *Workspace) BrowserEdit(kind, text string, readonly bool) Command {
 		return nil
 	}
 	return func() any {
-		text, apply, err := w.Host.Edit(kind, text, readonly, validate)
+		text, apply, err := edit(kind, text, readonly, validate)
 		return browserEditResult{kind, text, apply, err}
 	}
 }
@@ -94,7 +127,7 @@ func (w *Workspace) finishBrowserEdit(v browserEditResult) Command {
 		return nil
 	}
 	if v.kind == "input" {
-		w.Input.SetValue(v.text)
+		w.applyInputEditorText(v.text)
 		return Batch(w.changed(), w.Notice.Show("Edits applied"))
 	}
 	cmd, err := w.restoreSession([]byte(v.text), v.kind == "settings")

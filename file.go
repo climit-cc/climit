@@ -11,6 +11,10 @@ import (
 
 // SaveFile atomically replaces a session or settings file.
 func SaveFile(path string, data []byte) error {
+	return saveFileMode(path, data, 0o600)
+}
+
+func saveFileMode(path string, data []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".save-*")
 	if err != nil {
 		return err
@@ -18,6 +22,10 @@ func SaveFile(path string, data []byte) error {
 	name := f.Name()
 	defer os.Remove(name)
 	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Chmod(mode); err != nil {
 		f.Close()
 		return err
 	}

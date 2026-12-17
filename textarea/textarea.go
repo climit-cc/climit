@@ -56,6 +56,11 @@ func (m Model) update(msg tea.Msg, now time.Time) (Model, tea.Cmd) {
 // GotoTop moves the cursor and viewport to the first line.
 func (m *Model) GotoTop() { m.SetCursorPosition(textarea.Position{}) }
 
+// CursorPosition reports the logical line and column, independent of wrapping.
+func (m *Model) CursorPosition() textarea.Position {
+	return textarea.Position{Row: m.Line(), Col: m.Column()}
+}
+
 // SetCursor moves to a column in the current line.
 func (m *Model) SetCursor(col int) { m.SetCursorColumn(col) }
 

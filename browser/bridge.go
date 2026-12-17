@@ -79,12 +79,30 @@ func Run(def climit.Definition, decode func(string, func(string)) ([]byte, error
 	}
 	var runID atomic.Int64
 	reader, writer := io.Pipe()
+	editAt := func(kind, text string, readonly bool, line int, validate func(string) error) (string, bool, error) {
+		check := js.FuncOf(func(_ js.Value, a []js.Value) any {
+			if err := validate(a[0].String()); err != nil {
+				return err.Error()
+			}
+			return ""
+		})
+		defer check.Release()
+		v, err := await(host.Call("edit", kind, text, readonly, check, line))
+		if err != nil {
+			return "", false, err
+		}
+		return v.Get("text").String(), v.Get("apply").Bool(), nil
+	}
 	services := &Host{
 		Size: func() (int, int) { size := host.Call("size"); return size.Get("width").Int(), size.Get("height").Int() },
 		InputArea: func(x, y, width, height int, focused bool) {
 			host.Call("inputArea", x, y, width, height, focused)
 		},
-		RepositoryLink: func(enabled bool) { host.Call("repositoryLinkEnabled", enabled) },
+		RepositoryLink: func(enabled bool) {
+			if host.Get("repositoryLinkEnabled").Type() == js.TypeFunction {
+				host.Call("repositoryLinkEnabled", enabled)
+			}
+		},
 		About: func(title, description, repository string) {
 			host.Call("about", title, description, repository)
 		},
@@ -115,19 +133,9 @@ func Run(def climit.Definition, decode func(string, func(string)) ([]byte, error
 			return runBrowser(ctx, host, slot, request.Input, request.Args, &request, int(runID.Add(1)))
 		},
 		Edit: func(kind, text string, readonly bool, validate func(string) error) (string, bool, error) {
-			check := js.FuncOf(func(_ js.Value, a []js.Value) any {
-				if err := validate(a[0].String()); err != nil {
-					return err.Error()
-				}
-				return ""
-			})
-			defer check.Release()
-			v, err := await(host.Call("edit", kind, text, readonly, check))
-			if err != nil {
-				return "", false, err
-			}
-			return v.Get("text").String(), v.Get("apply").Bool(), nil
+			return editAt(kind, text, readonly, 0, validate)
 		},
+		EditAt: editAt,
 		File: func(section string, writing bool) ([]byte, bool, error) {
 			v, err := await(host.Call("file", section, writing))
 			if err != nil {
@@ -137,6 +145,28 @@ func Run(def climit.Definition, decode func(string, func(string)) ([]byte, error
 		},
 		Download: func(name, text string) error { host.Call("download", name, text); return nil },
 		Copy:     func(text string) error { _, err := await(host.Call("copy", text)); return err },
+	}
+	if host.Get("textMenu").Type() == js.TypeFunction {
+		services.TextMenu = func(column int, visible, dirty, inputFocused bool, items []string) {
+			value, _ := json.Marshal(items)
+			host.Call("textMenu", column, visible, dirty, inputFocused, string(value))
+		}
+		if host.Get("taskMenu").Type() == js.TypeFunction {
+			services.TaskMenu = func(column int, visible, dirty, inputFocused bool, items []climit.TaskMenuItem) {
+				value, _ := json.Marshal(items)
+				host.Call("taskMenu", column, visible, dirty, inputFocused, string(value))
+			}
+		}
+		services.OpenTextMenu = func() { host.Call("openTextMenu") }
+		services.OpenFocusedText = func() { host.Call("openFocusedText") }
+		services.SaveFocusedText = func() { host.Call("saveFocusedText") }
+		services.WriteText = func(action, name, text string) (bool, error) {
+			result, err := await(host.Call("writeText", action, name, text))
+			if err != nil {
+				return false, err
+			}
+			return result.Bool(), nil
+		}
 	}
 	if host.Get("hover").Type() == js.TypeFunction {
 		services.Hover = func(clickable bool) { host.Call("hover", clickable) }

@@ -10,15 +10,22 @@ import (
 	"github.com/climit-cc/climit/event"
 )
 
-func TestAboutFromTerminalTitle(t *testing.T) {
+func TestAboutFromTerminalMenu(t *testing.T) {
 	w := layoutWorkspace()
 	w.Settings.Mouse = true
-	w.Definition.About = "Compare counts for the same input."
 	w.RepositoryURL = "https://github.com/example/counter"
 	w.Handle(event.Pointer{Kind: event.Press, Button: event.Left})
+	if w.about != nil || w.Menu != "" {
+		t.Fatal("title is clickable")
+	}
+	if !strings.Contains(PlainText(w.Screen().Content), "[≡]") {
+		t.Fatal("hamburger is missing its brackets")
+	}
+	w.Handle(event.Pointer{Kind: event.Press, Button: event.Left, X: w.menuColumn() + 2})
+	w.Handle(event.Key{Code: event.KeyEnter})
 	content := PlainText(w.Screen().Content)
 	for _, text := range []string{
-		"About 'Counter':", w.Definition.About, "[Visit climit.cc]", "[Project repository]",
+		"About 'Counter':", "this CLImiT workspace", "[Visit climit.cc]", "[Project repository]",
 	} {
 		if !strings.Contains(content, text) {
 			t.Errorf("About dialog is missing %q", text)
@@ -42,8 +49,8 @@ func TestAboutFromTerminalTitle(t *testing.T) {
 	}
 
 	w.RepositoryURL = ""
-	w.Definition.About = ""
-	w.Handle(event.Pointer{Kind: event.Press, Button: event.Left})
+	w.Handle(event.Pointer{Kind: event.Press, Button: event.Left, X: w.menuColumn()})
+	w.Handle(event.Key{Code: event.KeyEnter})
 	content = PlainText(w.Screen().Content)
 	if strings.Contains(content, "[Project repository]") ||
 		!strings.Contains(content, "this CLImiT workspace") ||
@@ -54,5 +61,30 @@ func TestAboutFromTerminalTitle(t *testing.T) {
 	w.Handle(event.Key{Code: event.KeyEnter})
 	if w.about != nil {
 		t.Fatal("keyboard could not close About")
+	}
+}
+
+func TestConfiguredAboutContentAndLinks(t *testing.T) {
+	w := layoutWorkspace()
+	w.RepositoryURL = "https://example.org/default"
+	w.Definition.About = "Compare counts.\n\nSee also:\n* https://example.org/counter\nhttps://climit.cc"
+	w.openAbout()
+	content := PlainText(w.Screen().Content)
+	for _, line := range strings.Split(w.Definition.About, "\n") {
+		if !strings.Contains(content, line) {
+			t.Errorf("About dialog is missing %q", line)
+		}
+	}
+	if w.about.title != "" || len(w.about.links) != 3 ||
+		w.about.links[0].url != "https://example.org/counter" ||
+		w.about.links[1].url != "https://climit.cc" ||
+		w.about.links[2].label != "[Close]" {
+		t.Fatalf("unexpected About content: %+v", w.about)
+	}
+	layout := w.about.layout(w.Width, w.Height)
+	x := layout.rect.X + 1
+	y := layout.rect.Y + 2 + layout.linkRows[0]
+	if got := w.about.hit(layout, x, y); got != 0 {
+		t.Fatalf("first About link hit = %d, want 0", got)
 	}
 }

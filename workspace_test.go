@@ -295,6 +295,46 @@ func TestConditionalScrollbar(t *testing.T) {
 	}
 }
 
+func TestHomeAndEndScrollFocusedPane(t *testing.T) {
+	w := layoutWorkspace()
+	w.Width, w.Height = 90, 20
+	w.Settings.Count = 2
+	w.arrange()
+	text := "FIRST LINE\n" + strings.Repeat("A long wrapped line "+strings.Repeat("word ", 16)+"\n", 30) + "LAST LINE"
+	w.Input.SetValue(text)
+	w.Input.GotoTop()
+	for _, key := range []event.Key{
+		{Code: event.KeyPgDown}, {Code: event.KeyPgUp},
+		{Code: event.KeyEnd}, {Code: event.KeyHome},
+	} {
+		w.Handle(key)
+		start := w.Input.PositionAt(0, 0)
+		if w.Input.Line() != start.Row || w.Input.Column() != start.Col || w.Input.Value() != text {
+			t.Fatalf("%s left the cursor at %d:%d, want %+v at the top of the page",
+				key.String(), w.Input.Line(), w.Input.Column(), start)
+		}
+	}
+	w.Handle(event.Key{Code: event.KeyEnd})
+	if !strings.Contains(PlainText(w.Input.View()), "LAST LINE") || w.Input.Line() == 0 {
+		t.Fatal("End did not reveal the last input line and move the cursor onto that page")
+	}
+	w.Handle(event.Key{Code: event.KeyHome})
+	if offset, _ := w.Input.ScrollPosition(); offset != 0 || w.Input.Value() != text {
+		t.Fatal("Home did not scroll unchanged input to the top")
+	}
+
+	w.Panes[1].SetContent(text)
+	w.SetFocus(Focus{Kind: "output", Slot: 1})
+	w.Handle(event.Key{Code: event.KeyEnd})
+	if !w.Panes[1].View.AtBottom() || !strings.Contains(w.Panes[1].View.View(), "LAST LINE") {
+		t.Fatal("End did not reveal the last output line")
+	}
+	w.Handle(event.Key{Code: event.KeyHome})
+	if !w.Panes[1].View.AtTop() || !strings.Contains(w.Panes[1].View.View(), "FIRST LINE") {
+		t.Fatal("Home did not reveal the first output line")
+	}
+}
+
 func TestWrappedOutputScrollsToEnd(t *testing.T) {
 	w := layoutWorkspace()
 	w.Width, w.Height = 90, 20

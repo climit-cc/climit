@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/climit-cc/climit/textarea"
@@ -228,7 +229,7 @@ func (w *Workspace) ShowCLICommand() Command {
 	if flag := w.Definition.Command.WidthFlag; flag != "" {
 		args = append([]string{flag, strconv.Itoa(w.Panes[w.Active].contentWidth())}, args...)
 	}
-	command, err := w.Definition.PreviewCommand(binary, cwd, args, w.Input.Value())
+	command, err := w.previewInputCommand(binary, cwd, args)
 	if err != nil {
 		w.Status = err.Error()
 		return nil
@@ -236,6 +237,19 @@ func (w *Workspace) ShowCLICommand() Command {
 	w.Modal = command
 	w.ModalTitle = fmt.Sprintf("Run OUTPUT-%d as CLI. Copying command...", w.Active+1)
 	return w.CopyText(CopyCommand, command, w.ClipboardWriter())
+}
+
+func (w *Workspace) previewInputCommand(binary, cwd string, args []string) (string, error) {
+	if w.openedText.path == "" {
+		return w.Definition.PreviewCommand(binary, cwd, args, w.Input.Value())
+	}
+	definition := *w.Definition
+	path := w.openedText.path
+	if strings.HasPrefix(path, "-") {
+		path = "./" + path
+	}
+	definition.Command.InputFile = path
+	return definition.PreviewCommand(binary, cwd, args)
 }
 
 // ResumeSession restores cached output and schedules runs made necessary by

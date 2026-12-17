@@ -117,8 +117,9 @@ func (w *Workspace) editInput() Command {
 		return nil
 	}
 	w.EditorPath = path
+	w.inputEditorPosition = w.Input.CursorPosition()
 	done := func(err error) any { return EditorResult{Err: err} }
-	return EditFile(path, done)
+	return editFileAtLine(path, w.inputEditorPosition.Row+1, done)
 }
 
 func (w *Workspace) finishEditor(v EditorResult) Command {
@@ -155,8 +156,15 @@ func (w *Workspace) finishEditor(v EditorResult) Command {
 	if string(data) == w.Input.Value() {
 		return nil
 	}
-	w.Input.SetValue(string(data))
+	w.applyInputEditorText(string(data))
 	return w.InputChanged()
+}
+
+func (w *Workspace) applyInputEditorText(text string) {
+	if text != w.Input.Value() {
+		w.Input.SetValue(text)
+		w.Input.SetCursorPosition(w.inputEditorPosition)
+	}
 }
 
 // EditField opens a text prompt and calls apply when the user accepts it.

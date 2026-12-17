@@ -124,6 +124,7 @@ type Definition struct {
 	CopySettings         []string `yaml:"copy-settings"`
 	Header               []HeaderAction
 	Input                string
+	OpenFilters          []string `yaml:"open-filters"`
 	Layout               string
 	Layover              bool
 	Mouse                bool
