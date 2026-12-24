@@ -214,6 +214,8 @@ func (w *Workspace) Handle(msg any) Command {
 	return cmd
 }
 
+var pasteLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 func (w *Workspace) handleEvent(msg any) Command {
 	if result, ok := msg.(textFileResult); ok {
 		return w.finishTextFile(result)
@@ -415,7 +417,8 @@ func (w *Workspace) handleEvent(msg any) Command {
 			if ok, cmd := w.ImportShare(v.Content); ok {
 				return cmd
 			}
-			w.Input.InsertString(v.Content)
+			// Some terminals send pasted line breaks as carriage returns.
+			w.Input.InsertString(pasteLineEndings.Replace(v.Content))
 			return w.changed()
 		}
 	default:

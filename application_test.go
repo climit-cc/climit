@@ -128,6 +128,37 @@ panels:
 	}
 }
 
+func TestInputPasteLineEndings(t *testing.T) {
+	const config = `title: test
+layout: rows
+split: {min: 0.2, default: 0.5, max: 0.8}
+max-outputs: 1
+outputs: [text]
+formats: [{id: text, label: Text}]
+`
+	for name, newline := range map[string]string{"CR": "\r", "CRLF": "\r\n", "LF": "\n"} {
+		t.Run(name, func(t *testing.T) {
+			w, err := climit.New([]byte(config), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Handle(event.Size{Width: 80, Height: 20})
+			w.SetFocus(climit.Focus{Kind: "input"})
+			lines := []string{"a:", "  b:", "", "    c: d", ""}
+			w.Handle(event.Paste{Content: strings.Join(lines, newline)})
+			if got, want := w.Input.Value(), "a:\n  b:\n\n    c: d\n"; got != want {
+				t.Fatalf("input = %q, want %q", got, want)
+			}
+			screen := climit.PlainText(w.Screen().Content)
+			for _, line := range []string{"1 a:", "2   b:", "4     c: d"} {
+				if !strings.Contains(screen, line) {
+					t.Fatalf("missing input line %q in screen:\n%s", line, screen)
+				}
+			}
+		})
+	}
+}
+
 func TestRejectedShareKeepsBrowserSession(t *testing.T) {
 	w := &climit.Workspace{}
 	called := false
