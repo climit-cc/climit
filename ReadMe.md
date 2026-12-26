@@ -144,3 +144,15 @@ CLI_TUI_TESTS=examples/text/web TEST_SUBPATH=/text \
   .cache/web/node_modules/.bin/playwright test \
   --config=web/playwright.config.mjs --project=chromium
 ```
+
+## Releasing CLImiT
+
+Run `make release v=0.1.1 d=1` to preview the version and commit.
+Use `a=1` to allow a release from a branch other than `main`.
+Omit `d=1` to publish from a clean worktree with release credentials.
+The target tests the release commit, publishes the tag to `origin`, and
+creates a GitHub release.
+An existing local tag on the current branch is reused at its original commit.
+
+Run `make release-check v=0.1.1` to verify that the public Go module proxy can
+serve the release and that its checksums match Go's public checksum database.

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+version=${CLIMIT_RELEASE_VERSION:-}
+tag=v${version#v}
+if [[ ! $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo 'Usage: make release-check v=MAJOR.MINOR.PATCH' >&2
+  exit 1
+fi
+
+module=github.com/climit-cc/climit
+proxy=https://proxy.golang.org
+temp_dir=$(mktemp -d)
+trap 'rm -rf "$temp_dir"' EXIT
+
+printf 'Checking %s@%s via %s\n' "$module" "$tag" "$proxy"
+GOENV=off GO111MODULE=on GOFLAGS=-modcacherw GOTOOLCHAIN=local GOWORK=off \
+  GOPROXY=$proxy GOSUMDB=sum.golang.org GONOPROXY=none GONOSUMDB=none \
+  GOMODCACHE=$temp_dir/mod "$1" -C "$temp_dir" mod download "$module@$tag"
+printf '%s@%s is available and its checksums are verified.\n' "$module" "$tag"
